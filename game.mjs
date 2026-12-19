@@ -1,0 +1,208 @@
+import {makeWorld,STAGES,WEAPONS,STANCES,clamp,floorOf,aim,rayWorld,rayBox,partActive,partPosition,fits,locomotion} from './world.mjs';
+const TAU=2*Math.PI;
+const distances=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+const near=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const flat=(a,b)=>Math.atan2(b.x-a.x,b.z-a.z);
+const dir=(a,b)=>{const t=distances(a,b)||1;return {x:(b.x-a.x)/t,y:(b.y-a.y)/t,z:(b.z-a.z)/t};};
+const cleanInput=()=>({x:0,z:0,sprint:false,crouch:false,prone:false,fire:false,ads:false});
+export const TALENTS=['突击','精确','坚守'];
+export function makeRoom(code='单人训练',solo=false){const r={code,solo,players:{},time:0,next:0,ev:[],stage:0,paused:false,won:false};startStage(r,0);return r;}
+export function startStage(r,n){
+ r.stage=n;r.world=makeWorld(n);r.m={on:false,railX:-8,lockSide:0,lockUntil:0,carts:{},ventUntil:0};r.mob={};r.drops={};r.haz={};r.bullets={};r.blocks={};r.destroyed={};r.elites=0;r.boss=false;r.ready=false;r.won=false;r.retry=false;
+ for(const pos of r.world.patrols){const [name,kind,hint]=STAGES[n].elites[pos.n];const e=spawnMob(r,pos,kind,name,true,hint);e.order=pos.n;if(kind==='twin'){const b=spawnMob(r,{...pos,x:pos.x+2.25,z:pos.z-.6},'twin','棱甲双生·影体',true,hint);e.twin=b.id;b.twin=e.id;b.shadow=true;}}
+ for(let f=0;f<3;f++)for(let k=0;k<3+Math.floor(n/2);k++)spawnMob(r,{x:[-11,11,2,-11,7][k],y:f*4,z:[-18,11,-6,3,-22][k]},k%3===0?'crawler':'grunt',k%3===0?'蚀化爬行者':'残响卫兵');
+ for(let j=0;j<r.world.items.length;j++)drop(r,r.world.items[j],['health','ammo','armor'][j%3]);
+ for(const p of Object.values(r.players))resetPlayer(r,p);event(r,'stage',{stage:n});
+}
+function checkpointPos(r,p,boss=r.boss&&!r.ready){const n=Object.values(r.players).filter(q=>q.team===p.team).indexOf(p);return {x:(r.solo?0:p.team==='red'?6:-6)+Math.max(0,n)*1.25,y:boss?8:0,z:boss?13:22};}
+function resetPlayer(r,p,boss=false){Object.assign(p,checkpointPos(r,p,boss));p.safe={x:p.x,y:p.y,z:p.z};p.pvpRespawn=0;p.slideQueue=0;p.unstuckAt=0;
+ Object.assign(p,{yaw:0,pitch:0,health:p.max,armor:p.defense,energy:100,stance:'stand',slide:0,vy:0,grounded:true,down:0,dead:false,silenced:false,slow:false,wait:0,reload:0,interact:0,action:{},input:cleanInput(),vote:false,wasFiring:false,latch:0,hand:0,immune:r.time+1.5});
+ p.ammo=WEAPONS.map((w,i)=>boss?Math.max(p.ammo[i],Math.floor(w.mag/2)):w.mag);p.stock=WEAPONS.map((w,i)=>boss?Math.max(p.stock[i],Math.floor(w.stock/2)):w.stock);}
+export function addPlayer(r,id,name,team='blue'){const p={id,name,team:team==='red'?'red':'blue',pvpKills:0,level:1,xp:0,max:100,health:100,defense:30,armor:30,energy:100,kills:0,points:0,build:[0,0,0],weapon:0,mods:[0,0,0],ammo:[],stock:[],kit:1,seq:0};
+ r.players[id]=p;resetPlayer(r,p,r.boss&&!r.ready);event(r,'notice',{text:`${name} 加入战斗`});return p;}
+export function removePlayer(r,id){delete r.players[id];recheckPause(r);}
+function recheckPause(r){const a=Object.values(r.players);r.paused=a.length>0&&a.every(p=>p.vote)&&(r.solo||a.every(p=>checkpoint(r,p)));}
+function checkpoint(r,p){return distances(p,checkpointPos(r,p,false))<5||(r.boss&&distances(p,checkpointPos(r,p,true))<5);}
+const finite=(x,d=0)=>typeof x==='number'&&Number.isFinite(x)?x:d;
+export function command(r,p,msg){if(!p||!msg||typeof msg!=='object')return;
+ if(msg.t==='input'){
+  p.last=r.time;p.yaw=finite(msg.yaw,p.yaw)%TAU;p.pitch=clamp(finite(msg.pitch,p.pitch),-1.53,1.53);p.seq=clamp(Math.trunc(finite(msg.seq,p.seq)),0,1e9);
+  const fire=msg.fire===true;p.input={x:clamp(finite(msg.x),-1,1),z:clamp(finite(msg.z),-1,1),sprint:msg.sprint===true,crouch:msg.crouch===true,prone:msg.prone===true,fire,ads:msg.ads===true};if(fire&&!p.wasFiring&&!r.paused)p.action.trigger=true;p.wasFiring=fire;return;
+ }
+ if(msg.t!=='act'||typeof msg.a!=='string')return;
+ if(msg.a==='pause'){if(r.solo||checkpoint(r,p)||p.vote){p.vote=!p.vote;recheckPause(r);if(!r.solo)event(r,'notice',{text:r.paused?'小队已暂停':p.vote?'已发出检查点暂停投票':'已取消暂停投票'});}else event(r,'notice',{to:p.id,text:'小队只能在出生检查点投票暂停'});return;}
+ if(msg.a==='retry'&&r.retry){if(r.boss){delete r.mob.boss;r.haz={};r.m.ventUntil=0;r.m.on=false;r.retry=false;for(const q of Object.values(r.players))resetPlayer(r,q,true);spawnBoss(r);}else startStage(r,r.stage);return;}
+ if(msg.a==='new'&&r.won){for(const q of Object.values(r.players))Object.assign(q,{level:1,xp:0,max:100,defense:30,points:0,build:[0,0,0],mods:[0,0,0],kit:1,kills:0});startStage(r,0);return;}
+ if(r.retry||r.won||p.dead||p.down)return;
+ if(msg.a==='unstuck'){
+  if((p.unstuckAt??0)>r.time){event(r,'notice',{to:p.id,text:'脱困功能尚在冷却'});return;}
+  const inside=!fits(r.world,r.m,r.destroyed,p.x,p.y,p.z,STANCES.prone),trapped=(p.stuckFor??0)>.5;
+  if(!inside&&!trapped&&p.stance!=='prone'&&p.stance!=='crouch'){event(r,'notice',{to:p.id,text:'仅在低姿态或被卡住时可脱困'});return;}
+  const pos=inside||trapped?p.safe:null;Object.assign(p,pos&&fits(r.world,r.m,r.destroyed,pos.x,pos.y,pos.z,STANCES.stand)?pos:checkpointPos(r,p));Object.assign(p,{stance:'stand',slide:0,slideQueue:0,vy:0,grounded:true,stuckFor:0,unstuckAt:r.time+12,teleport:(p.teleport??0)+1});event(r,'unstuck',{to:p.id,text:'已移至安全位置'});return;
+ }
+ if(r.paused)return;
+ if(msg.a==='talent'){
+  const i=Number.isInteger(msg.v)?msg.v:-1;if(i<0||i>=3||p.points<1)return;p.points--;p.build[i]++;if(i===2){p.defense+=7;p.armor+=7;p.max+=3;p.health+=3;}event(r,'notice',{to:p.id,text:`${TALENTS[i]}天赋 +1`});return;
+ }
+ if(msg.a==='respec'&&checkpoint(r,p)){p.points+=p.build.reduce((a,b)=>a+b,0);p.build=[0,0,0];p.max=100+12*(p.level-1);p.defense=30+3*(p.level-1);p.health=Math.min(p.health,p.max);p.armor=Math.min(p.armor,p.defense);return;}
+ if(msg.a==='weapon'&&Number.isInteger(msg.v)&&msg.v>=0&&msg.v<3){if(p.weapon!==msg.v){p.weapon=msg.v;p.reload=0;p.wait=Math.max(p.wait,.18/(1+p.build[0]*.12));}return;}
+ if(['jump','slide','reload','use','heal'].includes(msg.a))p.action[msg.a]=true;
+}
+function event(r,type,more={}){r.ev.push({id:++r.next,type,time:r.time,...more});if(r.ev.length>64)r.ev.shift();}
+function spawnMob(r,pos,kind,name,elite=false,hint=''){
+ const n=r.stage,base=elite?246+46*n:62+16*n,max=base+(kind==='twin'?-42:0),id=`e${++r.next}`;
+ const e={id,x:pos.x,y:pos.y,z:pos.z,home:{...pos},kind,name,elite,hint,max,hp:max,attack:1.1+Math.random()*1.2,cast:0,face:0,ward:0,open:0,order:-1};r.mob[id]=e;return e;
+}
+function spawnBoss(r){const e=spawnMob(r,{x:0,y:4,z:-19},'boss','断层主宰',true);delete r.mob[e.id];Object.assign(e,{id:'boss',hp:1800,max:1800,phase:1,attack:2.1});r.mob.boss=e;r.boss=true;event(r,'notice',{text:'警告：断层主宰已进入环廊'});}
+function drop(r,pos,kind,owner){const id=`d${++r.next}`;r.drops[id]={id,x:pos.x,y:pos.y,z:pos.z,kind,owner};}
+function hazard(r,kind,pos,rad,delay,life,damage,extra={}){const id=`h${++r.next}`;r.haz[id]={id,kind,x:pos.x,y:pos.y,z:pos.z,rad,start:r.time+delay,end:r.time+delay+life,damage,next:r.time+delay,...extra};return r.haz[id];}
+function cover(r,o,t,max=Infinity){const d=dir(o,t),len=Math.min(distances(o,t),max);return rayWorld(r.world,r.m,r.destroyed,o,d,len);}
+function eye(a){return {x:a.x,y:a.y+(a.stance?STANCES[a.stance]-.11:a.kind==='boss'?1.9:1.1),z:a.z};}
+function damagePlayer(r,p,n){if(p.dead||p.down||p.immune>r.time)return;n=Math.max(1,n-(p.level-1)*.52-p.build[2]*.52);const armor=Math.min(p.armor,n*.58);p.armor-=armor;p.health=Math.max(0,p.health-n+armor);event(r,'hurt',{to:p.id});if(p.health<=0){const allies=Object.values(r.players).some(q=>q!==p&&!q.dead&&!q.down);if(allies){p.down=r.time+20;event(r,'notice',{text:`${p.name} 已倒地，靠近按 F 救援`});}else p.dead=true;}}
+function hurtBlock(r,b,n){if(!b?.hp||r.destroyed[b.id])return;const hp=(r.blocks[b.id]??b.hp)-n;r.blocks[b.id]=hp;if(hp<=0){r.destroyed[b.id]=1;const q=partPosition(b,r.m);event(r,'break',{x:q.x,y:b.y,z:q.z});}}
+function xp(r,p,n){if(p.level>=15)return;p.xp+=n;while(p.level<15&&p.xp>=75+22*(p.level-1)){p.xp-=75+22*(p.level-1);p.level++;p.points++;p.max+=12;p.health=Math.min(p.max,p.health+32);p.defense+=3;p.armor=Math.min(p.defense,p.armor+9);event(r,'notice',{to:p.id,text:`等级 ${p.level}！按 Tab 分配天赋`});}}
+function kill(r,e,p){
+ delete r.mob[e.id];event(r,'death',{x:e.x,y:e.y+.8,z:e.z,name:e.name,elite:e.elite});p.kills++;
+ const party=Object.values(r.players);for(const q of party)xp(r,q,e.kind==='boss'?185:e.elite?75:20);
+ if(e.kind==='boss'){r.ready=true;event(r,'notice',{text:'断层主宰已击破，回上层终端完成撤离！'});return;}
+ if(e.elite){const partner=r.mob[e.twin];if(!partner)r.elites++;for(const q of party){const slot=q.weapon;q.mods[slot]++;event(r,'notice',{to:q.id,text:`获得个人改件：${WEAPONS[slot].short}威力提高`});}drop(r,e,'health');
+  if(r.elites>=5){if(r.stage===4&&!r.boss)spawnBoss(r);else if(r.stage!==4)r.ready=true;}}
+ else if(Math.random()<.68)drop(r,e,['health','ammo','armor'][Math.floor(Math.random()*3)]);
+}
+const mobHeight=e=>e.kind==='boss'?3.35:e.kind==='crawler'?.78:e.kind==='twin'?1.9:e.elite?1.98:1.57;
+function fire(r,p){
+ const w=WEAPONS[p.weapon];if(p.wait>0||p.reload>0)return;
+ if(w.mag&&p.ammo[p.weapon]<=0){reload(p);return;}if(w.mag)p.ammo[p.weapon]--;
+ p.wait=w.delay*(p.stance==='slide'?1/(1+p.build[0]*.055):1);const o=eye(p),d=aim(p.yaw,p.pitch);
+ const closest=rayWorld(r.world,r.m,r.destroyed,o,d,w.range);let at=closest.t,target=null,targetHaz=null,weak=false;
+ for(const e of Object.values(r.mob)){const h=mobHeight(e),ww=e.kind==='boss'?2.30:e.kind==='crawler'?.95:.94;let t=rayBox(o,d,e.x,e.y+h*.46,e.z,ww,h*.94,ww,at);
+  if(p.weapon===2&&near(p,e)<2&&Math.abs(p.y-e.y)<.7){const a=dir(o,{x:e.x,y:o.y,z:e.z});if(a.x*d.x+a.z*d.z>.72)t=Math.min(t,near(p,e));}
+  if(t<at){at=t;target=e;const y=o.y+d.y*t;weak=e.kind==='boss'?y>e.y+1.8&&y<e.y+2.6:y>e.y+h*.70;}}
+ for(const h of Object.values(r.haz)){if(!h.hp)continue;const t=rayBox(o,d,h.x,h.y+.48,h.z,h.kind==='web'?2.2:.9,1.1,.9,at);if(t<at){at=t;target=null;targetHaz=h;}}
+ const end={x:o.x+d.x*at,y:o.y+d.y*at,z:o.z+d.z*at};event(r,'shot',{from:p.id,w:p.weapon,x:o.x,y:o.y-.07,z:o.z,ex:end.x,ey:end.y,ez:end.z,hit:!!(target||targetHaz),weak});
+ let n=w.damage*(1+p.mods[p.weapon]*.045);
+ if(targetHaz){targetHaz.hp-=n;if(targetHaz.hp<=0){delete r.haz[targetHaz.id];event(r,'break',{x:targetHaz.x,y:targetHaz.y+.5,z:targetHaz.z});}return;}
+ if(!target){if(closest.part?.cable){if(p.weapon===2){hurtBlock(r,closest.part,n);event(r,'notice',{to:p.id,text:'缆绳已切断，检修闸开启'});}else event(r,'notice',{to:p.id,text:'靠近后用刀切开闸门缆绳'});}else if(closest.part)hurtBlock(r,closest.part,n);return;}
+ const e=target;
+ if(e.kind==='cloneDecoy'){delete r.mob[e.id];event(r,'break',{x:e.x,y:e.y+.9,z:e.z});return;}
+ if(e.kind==='boss'&&((e.phase===2&&!r.m.on)||(e.phase===3&&r.m.ventUntil<r.time))){event(r,'shield',{to:p.id,text:e.phase===2?'核心护盾：切换上层供电':'核心护盾：打开地下泄压阀'});return;}
+ const facing=Math.cos(e.face-flat(e,p));if(e.kind==='shield'&&facing>.23&&e.open<r.time){event(r,'shield',{to:p.id,text:'正面护盾，绕侧面'});return;}
+ if(e.kind==='reflect'&&e.ward>r.time){if(p.weapon!==2)damagePlayer(r,p,10);event(r,'shield',{to:p.id,text:'折镜反射：等待护盾消失'});return;}
+ if(e.kind==='twin'&&((Math.floor(r.time/3)%2===0)===!!e.shadow)&&r.mob[e.twin]){event(r,'shield',{to:p.id,text:'双生护盾：攻击另一具身体'});return;}
+ if(e.ward>r.time)n*=.44;if(weak)n*=1.55+p.build[1]*.09;if(p.weapon===2&&p.stance==='slide')n*=1+p.build[0]*.08;
+ if(e.open>r.time)n*=1.27;if(e.kind==='molten'&&r.m.on)n*=1.28;if(e.kind==='eel'&&r.m.on)n*=1.15;
+ e.hp-=n;e.hit=r.time+.16;if(['summon','link'].includes(e.kind)&&e.cast>0){e.cast=0;e.attack=r.time+2.5;}
+ event(r,'hit',{to:p.id,x:end.x,y:end.y,z:end.z,n:Math.round(n),weak});if(e.hp<=0)kill(r,e,p);
+ else if(e.kind==='boss'){
+  if(e.phase===1&&e.hp<=e.max*.66){e.phase=2;e.hp=e.max*.66;r.m.on=false;event(r,'notice',{text:'阶段二：启动上层供电面板，解除核心护盾'});}
+  else if(e.phase===2&&e.hp<=e.max*.32){e.phase=3;e.hp=e.max*.32;r.m.ventUntil=0;event(r,'notice',{text:'阶段三：去地下泄压，核心只暴露 16 秒'});}
+ }
+}
+function reload(p){const w=WEAPONS[p.weapon];if(p.reload<=0&&w.mag&&p.ammo[p.weapon]<w.mag&&p.stock[p.weapon]>0)p.reload=w.reload;}
+function use(r,p){if(p.interact>r.time||p.latch>r.time)return;p.interact=r.time+.4;p.hand=r.time+1.35;
+ const allies=Object.values(r.players).filter(q=>q!==p&&q.down&&!q.dead&&distances(p,q)<2.4).sort((a,b)=>distances(a,p)-distances(b,p));
+ if(allies.length){const q=allies[0];q.down=0;q.health=q.max*.42;q.immune=r.time+2.6;event(r,'notice',{text:`${p.name} 救起了 ${q.name}`});return;}
+ const pad=r.world.pads.filter(b=>distances(b,p)<2.45).sort((a,b)=>distances(a,p)-distances(b,p))[0];
+ if(pad){
+  if(pad.type==='exit'){if(!r.ready){event(r,'notice',{to:p.id,text:r.boss?'首领尚未击破':`还剩 ${5-r.elites} 只精英`});return;}if(r.stage===4){r.won=true;event(r,'notice',{text:'撤离成功，五区已清除'});}else startStage(r,r.stage+1);return;}
+  if(pad.type==='main'){r.m.on=!r.m.on;event(r,'notice',{text:`${pad.label}：${r.m.on?'已启用':'已复位'}`});return;}
+  if(pad.type==='vent'){r.m.ventUntil=r.time+16;event(r,'notice',{text:'泄压完成，核心暴露 16 秒'});return;}
+  if(pad.type==='supply'){if((p.supply??-99)>r.time-22){event(r,'notice',{to:p.id,text:'补给终端正在恢复'});return;}p.supply=r.time;p.kit=Math.min(5,p.kit+1);p.armor=p.defense;p.stock[0]=Math.max(p.stock[0],62);p.stock[1]=Math.max(p.stock[1],18);event(r,'notice',{to:p.id,text:'已补给弹药、护甲和血包'});return;}
+ }
+ const cart=r.world.parts.find(b=>b.move==='cart'&&Math.abs(b.y-.66-p.y)<1&&near(partPosition(b,r.m),p)<2.2);
+ if(cart){const next=clamp(partPosition(cart,r.m).x+(Math.sin(p.yaw)>0?-1:1)*1.5,-12,12);r.m.carts[cart.id]=next;event(r,'notice',{to:p.id,text:'已推移钢盾车'});}
+}
+function pick(r,p){for(const [id,d] of Object.entries(r.drops)){if((d.owner&&d.owner!==p.id)||distances(p,d)>1.22)continue;
+ if(d.kind==='health'){if(p.kit>=5)continue;p.kit++;}else if(d.kind==='ammo'){if(p.stock[0]>=150&&p.stock[1]>=60)continue;p.stock[0]=Math.min(150,p.stock[0]+31);p.stock[1]=Math.min(60,p.stock[1]+9);}
+ else{if(p.armor>=p.defense)continue;p.armor=Math.min(p.defense,p.armor+24);}delete r.drops[id];event(r,'pickup',{to:p.id,text:{health:'医疗包',ammo:'弹药',armor:'护甲片'}[d.kind]});}}
+function shove(r,p,dx,dz){const x=p.x+dx,z=p.z+dz;if(fits(r.world,r.m,r.destroyed,x,p.y,z,STANCES[p.stance])){p.x=x;p.z=z;}}
+function melee(r,e,p,n){if(near(e,p)<2.24&&!cover(r,eye(e),eye(p)).part)damagePlayer(r,p,n);}
+function castSkill(r,e,p){
+ const k=e.kind,n=13+r.stage*3,loc={x:p.x,y:p.y,z:p.z},dx=p.x-e.x,dz=p.z-e.z,dd=Math.hypot(dx,dz)||1,clear=!cover(r,eye(e),eye(p)).part;
+ switch(k){
+ case 'charge': case 'eel': if(k==='eel'&&r.m.on){melee(r,e,p,n);break;}e.dash={x:dx/dd,z:dz/dd,end:r.time+.63};break;
+ case 'shield': e.open=r.time+1.8;melee(r,e,p,n+5);break;
+ case 'web':hazard(r,'web',loc,2.1,.22,8,0,{hp:55});break;
+ case 'summon':for(const j of [-1,1]){const pos={x:e.x+j*1.28,y:e.y,z:e.z+1};if(fits(r.world,r.m,r.destroyed,pos.x,pos.y,pos.z,1))spawnMob(r,pos,'crawler','哨音小怪').expires=r.time+26;}break;
+ case 'crane':hazard(r,'crane',loc,3,.95,.48,n+12);break;
+ case 'shock':if(!r.m.on){for(const x of [-11,11])hazard(r,'shock',{x,y:0,z:-9},5.8,.8,.36,n+8);}else hazard(r,'shock',loc,2.2,.65,.35,n);break;
+ case 'fan':e.open=r.time+2.5;hazard(r,'fan',e,10,.45,.25,n,{angle:e.face,cone:.55,los:true});break;
+ case 'mines':for(const j of [-1,1])hazard(r,'mine',{x:p.x+j*1.6,y:p.y,z:p.z+(j===1?1.5:-.4)},1.65,1,12,n+7,{hp:36,one:true});break;
+ case 'push':if(!r.m.on)hazard(r,'push',e,15,.48,.30,n,{angle:e.face,cone:.55,los:true,force:2.4});break;
+ case 'hook':if(clear){const v=dir(p,e);shove(r,p,v.x*2.15,v.z*2.15);damagePlayer(r,p,n);event(r,'beam',{x:e.x,y:e.y+1,z:e.z,ex:p.x,ey:p.y+1,ez:p.z});}break;
+ case 'leap':{const h=hazard(r,'leap',loc,3.2,.72,.48,n+8,{force:1.4});h.leaper=e.id;break;}
+ case 'flame':hazard(r,'flame',e,9,.42,2.25,n*.45,{angle:e.face,cone:.58,los:true});break;
+ case 'link':{const ally=Object.values(r.mob).filter(q=>q!==e&&q.elite&&Math.abs(q.y-e.y)<.7).sort((a,b)=>near(a,e)-near(b,e))[0];(ally??e).ward=r.time+5;if(ally)event(r,'beam',{x:e.x,y:e.y+1,z:e.z,ex:ally.x,ey:ally.y+1,ez:ally.z});break;}
+ case 'molten':for(let i=0;i<4;i++){const a=i*Math.PI*.5;hazard(r,'magma',{x:p.x+Math.cos(a)*2.6,y:p.y,z:p.z+Math.sin(a)*2.6},2.05,.85,4,n*.48);}if(r.m.on)e.open=r.time+2.8;break;
+ case 'clone':{const q=spawnMob(r,{x:e.x,y:e.y,z:e.z},'cloneDecoy','镜步者·残影');q.expires=r.time+5;for(const ss of [-1,1]){const x=e.x+ss*4;if(fits(r.world,r.m,r.destroyed,x,e.y,e.z,1.8)){e.x=x;break;}}break;}
+ case 'pierce':{const hit=cover(r,eye(e),eye(p));if(hit.part?.hp){hurtBlock(r,hit.part,130);damagePlayer(r,p,n*.66);}else if(!hit.part)damagePlayer(r,p,n);event(r,'beam',{x:e.x,y:e.y+1,z:e.z,ex:p.x,ey:p.y+.8,ez:p.z});break;}
+ case 'silence':hazard(r,'silence',loc,4,.7,5,0);break;
+ case 'flank':for(const side of [-1,1]){const x=p.x+side*6,z=p.z-2;if(fits(r.world,r.m,r.destroyed,x,p.y,z,1.8)){e.x=x;e.z=z;hazard(r,'leap',e,2,.65,.3,n);break;}}break;
+ case 'reflect':e.ward=r.time+2.6;break;
+ case 'gravity':hazard(r,'gravity',loc,6,.7,6,n*.24,{hp:75,force:-1.25});break;
+ case 'lock':r.m.lockSide=p.x<0?-1:1;r.m.lockUntil=r.time+6;event(r,'notice',{text:'一侧楼梯入口暂锁，另一侧可通行'});hazard(r,'lock',loc,2.3,.55,.4,n);break;
+ case 'twin':hazard(r,'link',loc,2.64,e.shadow?.85:.45,.36,n);break;
+ case 'demolish':{const b=r.world.parts.filter(b=>b.hp&&partActive(b,r.m,r.destroyed)&&Math.abs(b.y-p.y)<2).sort((a,b)=>near(partPosition(a,r.m),p)-near(partPosition(b,r.m),p))[0];const q=b?{...partPosition(b,r.m),y:p.y}:loc;hazard(r,'demolish',q,3.1,1.95,.48,n+9,{hp:63,block:b?.id});break;}
+ case 'latch':{const q=Object.values(r.players).filter(q=>!q.dead&&!q.down&&q.hand>r.time).sort((a,b)=>near(a,e)-near(b,e))[0]??p;hazard(r,'latch',q,2.35,.65,2,0);break;}
+ case 'boss':{const phase=e.phase;if(phase===1)hazard(r,'crane',loc,4.5,1,.5,31,{force:1.8});if(phase===2)for(const x of [-13,-6,0,6,13])hazard(r,'sweep',{x,y:4,z:-4},1.7,.65+(x+13)*.10,.36,32,{long:23});if(phase===3)for(const q of Object.values(r.players).filter(q=>!q.dead&&!q.down))hazard(r,'magma',q,3.7,.82,3.3,22);break;}
+ default: if(k==='crawler')melee(r,e,p,n+2);else if(clear){damagePlayer(r,p,n*.75);event(r,'enemyShot',{x:e.x,y:e.y+1,z:e.z,ex:p.x,ey:p.y+.75,ez:p.z});}
+ }
+}
+function stepMob(r,e,dt){
+ if(e.expires&&e.expires<r.time){delete r.mob[e.id];return;}if(e.kind==='cloneDecoy')return;
+ const party=Object.values(r.players).filter(p=>!p.dead&&!p.down&&(e.kind==='boss'||Math.abs(e.y-p.y)<1.25));
+ const p=party.sort((a,b)=>distances(a,e)-distances(b,e))[0];if(!p||near(p,e)>((e.kind==='boss')?70:24)){e.cast=0;return;}
+ const dist=near(p,e),k=e.kind;e.face=flat(e,p);const same=Math.abs(e.y-p.y)<1.3;
+ if(e.dash){if(e.dash.end<r.time){delete e.dash;return;}const x=e.x+e.dash.x*dt*13,z=e.z+e.dash.z*dt*13;
+  const b=r.world.parts.find(b=>b.hp&&partActive(b,r.m,r.destroyed)&&Math.abs(e.y+.7-b.y)<1.2&&Math.abs(x-partPosition(b,r.m).x)<b.w*.5+.32&&Math.abs(z-partPosition(b,r.m).z)<b.d*.5+.32);if(b)hurtBlock(r,b,150);
+  if(fits(r.world,r.m,r.destroyed,x,e.y,z,1.6)){e.x=x;e.z=z;}else{delete e.dash;e.open=r.time+1.4;}
+  if(near(e,p)<1.5){damagePlayer(r,p,24+r.stage*3);delete e.dash;}return;}
+ if(e.cast>0){if(r.time>=e.cast){e.cast=0;castSkill(r,e,p);e.attack=r.time+(k==='boss'?3.3:e.elite?4.4-r.stage*.28:2.2-r.stage*.13)+Math.random()*.55;}return;}
+ const los=!cover(r,eye(e),eye(p)).part, close=['charge','shield','crawler','eel'].includes(k);
+ if(r.time>=e.attack&&(k==='boss'||(same&&dist<(close?(k==='charge'||k==='eel'?8:2.3):18)&&(los||['crane','shock','mines','leap','flank','gravity','lock','demolish'].includes(k))))){e.cast=r.time+(e.elite?.55:.22);return;}
+ if(k==='boss'||!same||dist<(close?1.35:los?7:2.5))return;
+ const speed=(close?3.4:2.3)+r.stage*.20;
+ for(const a of [0,.82,-.82,1.45,-1.45]){const x=e.x+Math.sin(e.face+a)*speed*dt,z=e.z+Math.cos(e.face+a)*speed*dt;
+  if(!fits(r.world,r.m,r.destroyed,x,e.y,z,1.58,.39))continue;
+  if(r.world.stairs.some(s=>s.level+1===floorOf(e.y)&&Math.abs(x-s.x)<s.w/2+.4&&z>s.end&&z<s.start))continue;
+  if(Object.values(r.mob).some(q=>q!==e&&Math.abs(e.y-q.y)<1&&Math.hypot(x-q.x,z-q.z)<.65&&Math.hypot(x-q.x,z-q.z)<near(e,q)))continue;
+  e.x=x;e.z=z;break;
+ }
+}
+function applyHazards(r,active){
+ for(const [id,h] of Object.entries(r.haz)){
+  if(r.time>h.end){delete r.haz[id];continue;}if(r.time<h.start)continue;
+  if(!h.done){h.done=true;if(h.block){const b=r.world.parts.find(b=>b.id===h.block);hurtBlock(r,b,300);}if(h.leaper){const e=r.mob[h.leaper];if(e&&fits(r.world,r.m,r.destroyed,h.x,h.y,h.z,1.8)){e.x=h.x;e.y=h.y;e.z=h.z;e.open=r.time+1;}}}
+  const pulse=r.time>=h.next;if(pulse)h.next=r.time+.61;
+  for(const p of active){if(Math.abs(p.y-h.y)>1.15)continue;const inside=h.long?Math.abs(p.x-h.x)<h.rad&&Math.abs(p.z-h.z)<h.long:near(p,h)<h.rad;if(!inside)continue;
+   if(h.cone&&Math.cos(flat(h,p)-h.angle)<Math.cos(h.cone))continue;if(h.los&&cover(r,{x:h.x,y:h.y+1,z:h.z},eye(p)).part)continue;
+   if(h.kind==='web')p.slow=true;if(h.kind==='silence')p.silenced=true;if(h.kind==='latch'){p.latch=r.time+.28;p.hand=0;}
+   if(pulse){if(h.damage)damagePlayer(r,p,h.damage);if(h.force){const dq=dir(h,p);shove(r,p,dq.x*h.force,dq.z*h.force);}if(h.one){delete r.haz[id];event(r,'break',{x:h.x,y:h.y+.3,z:h.z});break;}}
+  }
+ }
+}
+export function tick(r,dt){
+ if(r.paused||r.retry||r.won)return;r.time+=dt;
+ const list=Object.values(r.players);if(!list.length)return;
+ if(r.m.lockUntil<r.time)r.m.lockSide=0;
+ if(r.stage===0||r.stage===2){if(r.stage!==2||!r.m.on){const a=Math.sin(r.time*.42);r.m.railX=a*11;} }
+ for(const p of list){p.slow=false;p.silenced=false;if(p.down&&p.down<r.time){p.down=0;p.dead=true;}}
+ const active=list.filter(p=>!p.dead&&!p.down);if(!active.length){r.retry=true;r.paused=false;event(r,'notice',{text:'小队失去战斗能力，重试检查点'});return;}
+ applyHazards(r,active);
+ for(const p of active){if(p.dead||p.down)continue;
+  if((p.last??0)+.55<r.time)p.input=cleanInput();const i=p.input,a=p.action;p.action={};
+  const stage=r.stage;
+  if(a.use)use(r,p);if(stage!==r.stage||r.won)return;
+  if(a.heal&&p.kit>0&&p.health<p.max){p.kit--;p.health=Math.min(p.max,p.health+52+p.build[2]*4);event(r,'pickup',{to:p.id,text:'使用医疗包'});}
+  p.wait=Math.max(0,p.wait-dt);if(p.reload>0){p.reload=Math.max(0,p.reload-dt);if(p.reload===0){const j=p.weapon,n=Math.min(p.stock[j],WEAPONS[j].mag-p.ammo[j]);p.ammo[j]+=n;p.stock[j]-=n;}}
+  if(a.reload)reload(p);locomotion(p,{...i,jump:a.jump,slide:a.slide},dt,r.world,r.m,r.destroyed);if(i.fire||a.trigger)fire(r,p);pick(r,p);
+  if(p.y<-.4){const f=r.world.spawn;Object.assign(p,f,{vy:0,grounded:true});damagePlayer(r,p,9);}
+  if((p.envAt??0)<r.time){p.envAt=r.time+.65;if(r.stage===2&&!r.m.on&&p.y<.9&&Math.abs(p.z+11)<5&&Math.abs(Math.abs(p.x)-10)<4.5)damagePlayer(r,p,8);if(r.stage===3&&Math.abs(p.y-4)<.8&&Math.abs(p.z+10)<12&&Math.abs(p.x-(r.m.on?9:-9))<1.4&&r.time%3>1.8)damagePlayer(r,p,12);}
+ }
+ for(const e of Object.values(r.mob))if(r.mob[e.id])stepMob(r,e,dt);
+}
+export function snapshot(r,id){
+ return {t:'state',you:id,code:r.code,stage:r.stage,time:r.time,elites:r.elites,boss:r.boss,ready:r.ready,retry:r.retry,won:r.won,paused:r.paused,m:r.m,destroyed:r.destroyed,players:Object.values(r.players).map(p=>{
+ const {id,name,x,y,z,yaw,pitch,health,max,armor,defense,energy,stance,down,dead,level,xp,points,build,weapon,ammo,stock,kit,seq,kills,mods,vote,reload}=p;
+ return {id,name,x,y,z,yaw,pitch,health,max,armor,defense,energy,stance,down,dead,level,xp,points,build,weapon,ammo,stock,kit,seq,kills,mods,vote,reload};}),mob:Object.values(r.mob).map(({id,x,y,z,kind,name,elite,max,hp,face,cast,hit,ward,phase,twin,shadow,open})=>({id,x,y,z,kind,name,elite,max,hp,face,cast,hit,ward,phase,twin,shadow,open})),drops:Object.values(r.drops),haz:Object.values(r.haz).map(({id,kind,x,y,z,rad,start,end,long,angle,cone,hp})=>({id,kind,x,y,z,rad,start,end,long,angle,cone,hp})),ev:r.ev.filter(e=>!e.to||e.to===id).slice(-24)};
+}

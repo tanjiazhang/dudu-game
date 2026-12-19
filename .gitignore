@@ -1,0 +1,26 @@
+# 依赖
+node_modules/
+
+# WorkBuddy 项目数据
+.workbuddy/
+
+# 日志
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 环境变量 / 本地配置
+.env
+.env.*
+!.env.example
+
+# 系统文件
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# 编辑器
+.idea/
+.vscode/
+*.swp

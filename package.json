@@ -1,0 +1,15 @@
+{
+  "name": "faultline-front",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "lan": "node server.mjs --lan",
+    "test": "node --test game.test.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0",
+    "ws": "8.23.4"
+  }
+}
