@@ -31,7 +31,7 @@ export function command(r,p,msg){if(!p||!msg||typeof msg!=='object')return;
  }
  if(msg.t!=='act'||typeof msg.a!=='string')return;
  if(msg.a==='pause'){if(r.solo||checkpoint(r,p)||p.vote){p.vote=!p.vote;recheckPause(r);if(!r.solo)event(r,'notice',{text:r.paused?'小队已暂停':p.vote?'已发出检查点暂停投票':'已取消暂停投票'});}else event(r,'notice',{to:p.id,text:'小队只能在出生检查点投票暂停'});return;}
- if(msg.a==='retry'&&r.retry){if(r.boss){delete r.mob.boss;r.haz={};r.m.ventUntil=0;r.m.on=false;r.retry=false;for(const q of Object.values(r.players))resetPlayer(r,q,true);spawnBoss(r);}else startStage(r,r.stage);return;}
+ if(msg.a==='retry'&&r.retry){if(r.boss){delete r.mob.boss;r.haz={};r.bullets={};r.m.ventUntil=0;r.m.on=false;r.retry=false;for(const q of Object.values(r.players))resetPlayer(r,q,true);spawnBoss(r);}else startStage(r,r.stage);return;}
  if(msg.a==='new'&&r.won){for(const q of Object.values(r.players))Object.assign(q,{level:1,xp:0,max:100,defense:30,points:0,build:[0,0,0],mods:[0,0,0],kit:1,kills:0});startStage(r,0);return;}
  if(r.retry||r.won||p.dead||p.down)return;
  if(msg.a==='unstuck'){
@@ -58,7 +58,11 @@ function drop(r,pos,kind,owner){const id=`d${++r.next}`;r.drops[id]={id,x:pos.x,
 function hazard(r,kind,pos,rad,delay,life,damage,extra={}){const id=`h${++r.next}`;r.haz[id]={id,kind,x:pos.x,y:pos.y,z:pos.z,rad,start:r.time+delay,end:r.time+delay+life,damage,next:r.time+delay,...extra};return r.haz[id];}
 function cover(r,o,t,max=Infinity){const d=dir(o,t),len=Math.min(distances(o,t),max);return rayWorld(r.world,r.m,r.destroyed,o,d,len);}
 function eye(a){return {x:a.x,y:a.y+(a.stance?STANCES[a.stance]-.11:a.kind==='boss'?1.9:1.1),z:a.z};}
-function damagePlayer(r,p,n){if(p.dead||p.down||p.immune>r.time)return;n=Math.max(1,n-(p.level-1)*.52-p.build[2]*.52);const armor=Math.min(p.armor,n*.58);p.armor-=armor;p.health=Math.max(0,p.health-n+armor);event(r,'hurt',{to:p.id});if(p.health<=0){const allies=Object.values(r.players).some(q=>q!==p&&!q.dead&&!q.down);if(allies){p.down=r.time+20;event(r,'notice',{text:`${p.name} 已倒地，靠近按 F 救援`});}else p.dead=true;}}
+function damagePlayer(r,p,n,attacker=null){if(p.dead||p.down||p.immune>r.time)return;n=Math.max(1,n-(p.level-1)*.52-p.build[2]*.52);const armor=Math.min(p.armor,n*.58);p.armor-=armor;p.health=Math.max(0,p.health-n+armor);event(r,'hurt',{to:p.id});if(p.health>0)return;
+ const enemy=attacker&&attacker.team!==p.team;if(enemy){attacker.pvpKills++;event(r,'notice',{text:`${attacker.name} 击倒敌队玩家 ${p.name}`});}
+ const allies=Object.values(r.players).some(q=>q!==p&&q.team===p.team&&!q.dead&&!q.down);p.pvpRespawn=enemy?r.time+(allies?14:5):0;
+ if(allies){p.down=r.time+(enemy?14:20);event(r,'notice',{to:p.id,text:'已倒地，可由同队玩家救援'});}else p.dead=true;
+}
 function hurtBlock(r,b,n){if(!b?.hp||r.destroyed[b.id])return;const hp=(r.blocks[b.id]??b.hp)-n;r.blocks[b.id]=hp;if(hp<=0){r.destroyed[b.id]=1;const q=partPosition(b,r.m);event(r,'break',{x:q.x,y:b.y,z:q.z});}}
 function xp(r,p,n){if(p.level>=15)return;p.xp+=n;while(p.level<15&&p.xp>=75+22*(p.level-1)){p.xp-=75+22*(p.level-1);p.level++;p.points++;p.max+=12;p.health=Math.min(p.max,p.health+32);p.defense+=3;p.armor=Math.min(p.defense,p.armor+9);event(r,'notice',{to:p.id,text:`等级 ${p.level}！按 Tab 分配天赋`});}}
 function kill(r,e,p){
@@ -74,34 +78,50 @@ function fire(r,p){
  const w=WEAPONS[p.weapon];if(p.wait>0||p.reload>0)return;
  if(w.mag&&p.ammo[p.weapon]<=0){reload(p);return;}if(w.mag)p.ammo[p.weapon]--;
  p.wait=w.delay*(p.stance==='slide'?1/(1+p.build[0]*.055):1);const o=eye(p),d=aim(p.yaw,p.pitch);
- const closest=rayWorld(r.world,r.m,r.destroyed,o,d,w.range);let at=closest.t,target=null,targetHaz=null,weak=false;
- for(const e of Object.values(r.mob)){const h=mobHeight(e),ww=e.kind==='boss'?2.30:e.kind==='crawler'?.95:.94;let t=rayBox(o,d,e.x,e.y+h*.46,e.z,ww,h*.94,ww,at);
-  if(p.weapon===2&&near(p,e)<2&&Math.abs(p.y-e.y)<.7){const a=dir(o,{x:e.x,y:o.y,z:e.z});if(a.x*d.x+a.z*d.z>.72)t=Math.min(t,near(p,e));}
+ const n=w.damage*(1+p.mods[p.weapon]*.045);p.fireAt=r.time+.32;
+ event(r,'shot',{from:p.id,w:p.weapon,x:o.x,y:o.y,z:o.z});
+ if(w.speed){launch(r,o,d,w.range,w.speed,n,p.team,p.id,p.weapon,{precision:p.build[1]});return;}
+ resolve(r,{...o,d,team:p.team,owner:p.id,w:2,n,precision:p.build[1],melee:true,slide:p.stance==='slide',assault:p.build[0]},w.range);
+}
+function launch(r,o,d,range,speed,n,team,owner,w,extra={}){const id=`b${++r.next}`;r.bullets[id]={id,...o,d,range,speed,n,team,owner,w,born:r.time,...extra};}
+function enemyFire(r,e,p,n,extra={}){const o=eye(e),a=eye(p),d=dir(o,{...a,y:a.y-.24});launch(r,o,d,28,extra.speed??12,n,'monster',e.id,0,extra);e.fireAt=r.time+.38;}
+function resolve(r,b,max){
+ const o=b,d=b.d,p=r.players[b.owner],closest=rayWorld(r.world,r.m,r.destroyed,o,d,max,b.skip);let at=closest.t,target=null,targetHaz=null,player=null,weak=false;
+ if(b.team!=='monster')for(const e of Object.values(r.mob)){const h=mobHeight(e),ww=e.kind==='boss'?2.30:e.kind==='crawler'?.95:.94;if(Math.abs(o.x-e.x)>max+ww||Math.abs(o.z-e.z)>max+ww)continue;
+  let t=rayBox(o,d,e.x,e.y+h*.46,e.z,ww,h*.94,ww,at);
+  if(b.melee&&p&&near(p,e)<2&&Math.abs(p.y-e.y)<.7){const a=dir(o,{x:e.x,y:o.y,z:e.z});if(a.x*d.x+a.z*d.z>.72)t=Math.min(t,near(p,e));}
   if(t<at){at=t;target=e;const y=o.y+d.y*t;weak=e.kind==='boss'?y>e.y+1.8&&y<e.y+2.6:y>e.y+h*.70;}}
- for(const h of Object.values(r.haz)){if(!h.hp)continue;const t=rayBox(o,d,h.x,h.y+.48,h.z,h.kind==='web'?2.2:.9,1.1,.9,at);if(t<at){at=t;target=null;targetHaz=h;}}
- const end={x:o.x+d.x*at,y:o.y+d.y*at,z:o.z+d.z*at};event(r,'shot',{from:p.id,w:p.weapon,x:o.x,y:o.y-.07,z:o.z,ex:end.x,ey:end.y,ez:end.z,hit:!!(target||targetHaz),weak});
- let n=w.damage*(1+p.mods[p.weapon]*.045);
- if(targetHaz){targetHaz.hp-=n;if(targetHaz.hp<=0){delete r.haz[targetHaz.id];event(r,'break',{x:targetHaz.x,y:targetHaz.y+.5,z:targetHaz.z});}return;}
- if(!target){if(closest.part?.cable){if(p.weapon===2){hurtBlock(r,closest.part,n);event(r,'notice',{to:p.id,text:'缆绳已切断，检修闸开启'});}else event(r,'notice',{to:p.id,text:'靠近后用刀切开闸门缆绳'});}else if(closest.part)hurtBlock(r,closest.part,n);return;}
- const e=target;
- if(e.kind==='cloneDecoy'){delete r.mob[e.id];event(r,'break',{x:e.x,y:e.y+.9,z:e.z});return;}
- if(e.kind==='boss'&&((e.phase===2&&!r.m.on)||(e.phase===3&&r.m.ventUntil<r.time))){event(r,'shield',{to:p.id,text:e.phase===2?'核心护盾：切换上层供电':'核心护盾：打开地下泄压阀'});return;}
- const facing=Math.cos(e.face-flat(e,p));if(e.kind==='shield'&&facing>.23&&e.open<r.time){event(r,'shield',{to:p.id,text:'正面护盾，绕侧面'});return;}
- if(e.kind==='reflect'&&e.ward>r.time){if(p.weapon!==2)damagePlayer(r,p,10);event(r,'shield',{to:p.id,text:'折镜反射：等待护盾消失'});return;}
- if(e.kind==='twin'&&((Math.floor(r.time/3)%2===0)===!!e.shadow)&&r.mob[e.twin]){event(r,'shield',{to:p.id,text:'双生护盾：攻击另一具身体'});return;}
- if(e.ward>r.time)n*=.44;if(weak)n*=1.55+p.build[1]*.09;if(p.weapon===2&&p.stance==='slide')n*=1+p.build[0]*.08;
+ if(b.team!=='monster')for(const h of Object.values(r.haz)){if(!h.hp)continue;const t=rayBox(o,d,h.x,h.y+.48,h.z,h.kind==='web'?2.2:.9,1.1,.9,at);if(t<at){at=t;target=null;targetHaz=h;}}
+ for(const q of Object.values(r.players)){if(q.id===b.owner||q.dead||q.down||q.team===b.team)continue;const h=STANCES[q.stance],ww=q.stance==='prone'?.89:.71;
+  const t=rayBox(o,d,q.x,q.y+h*.5,q.z,ww,h,ww,at);if(t<at){at=t;player=q;target=null;targetHaz=null;weak=o.y+d.y*t>q.y+h*.77;}}
+ const end={x:o.x+d.x*at,y:o.y+d.y*at,z:o.z+d.z*at};let n=b.n;
+ if(!b.melee&&(player||target||targetHaz||closest.part))event(r,'impact',{...end,team:b.team,dx:d.x,dy:d.y,dz:d.z,short:r.time-b.born<.1});
+ if(player){damagePlayer(r,player,n*(b.team==='monster'?1:.63)*(weak&&p?1.28:1),p);if(b.pull){const e=r.mob[b.owner];if(e){const v=dir(player,e);shove(r,player,v.x*2.15,v.z*2.15);}}if(p)event(r,'hit',{to:p.id,...end,n:Math.round(n*.63),weak});return true;}
+ if(!target&&!targetHaz&&!closest.part)return false;
+ if(targetHaz){targetHaz.hp-=n;if(targetHaz.hp<=0){delete r.haz[targetHaz.id];event(r,'break',{x:targetHaz.x,y:targetHaz.y+.5,z:targetHaz.z});}return true;}
+ if(!target){const block=closest.part;if(block?.cable){if(b.melee&&p){hurtBlock(r,block,n);event(r,'notice',{to:p.id,text:'缆绳已切断，检修闸开启'});}else if(p)event(r,'notice',{to:p.id,text:'靠近后用刀切开闸门缆绳'});}else if(block){hurtBlock(r,block,b.pierce?130:n);if(b.pierce&&block.hp&&!b.skip){b.skip=block.id;b.n*=.72;return false;}}return true;}
+ if(!p)return true;
+ const e=target,shield=text=>{event(r,'shield',{to:p.id,text});return true;};
+ if(e.kind==='cloneDecoy'){delete r.mob[e.id];event(r,'break',{x:e.x,y:e.y+.9,z:e.z});return true;}
+ if(e.kind==='boss'&&((e.phase===2&&!r.m.on)||(e.phase===3&&r.m.ventUntil<r.time)))return shield(e.phase===2?'核心护盾：切换上层供电':'核心护盾：打开地下泄压阀');
+ const facing=(Math.sin(e.face)*d.x+Math.cos(e.face)*d.z)*-1;if(e.kind==='shield'&&facing>.23&&e.open<r.time)return shield('正面护盾，绕侧面');
+ if(e.kind==='reflect'&&e.ward>r.time){if(!b.melee)launch(r,end,{x:-d.x,y:-d.y,z:-d.z},22,14,15,'monster',e.id,0);return shield('折镜反射：闪避反弹弹丸');}
+ if(e.kind==='twin'&&((Math.floor(r.time/3)%2===0)===!!e.shadow)&&r.mob[e.twin])return shield('双生护盾：攻击另一具身体');
+ if(e.ward>r.time)n*=.44;if(weak)n*=1.55+b.precision*.09;if(b.melee&&b.slide)n*=1+b.assault*.08;
  if(e.open>r.time)n*=1.27;if(e.kind==='molten'&&r.m.on)n*=1.28;if(e.kind==='eel'&&r.m.on)n*=1.15;
- e.hp-=n;e.hit=r.time+.16;if(['summon','link'].includes(e.kind)&&e.cast>0){e.cast=0;e.attack=r.time+2.5;}
- event(r,'hit',{to:p.id,x:end.x,y:end.y,z:end.z,n:Math.round(n),weak});if(e.hp<=0)kill(r,e,p);
+ e.hp-=n;e.hit=r.time+.28;if(['summon','link'].includes(e.kind)&&e.cast>0){e.cast=0;e.attack=r.time+2.5;}
+ event(r,'hit',{to:p.id,...end,n:Math.round(n),weak});if(e.hp<=0)kill(r,e,p);
  else if(e.kind==='boss'){
   if(e.phase===1&&e.hp<=e.max*.66){e.phase=2;e.hp=e.max*.66;r.m.on=false;event(r,'notice',{text:'阶段二：启动上层供电面板，解除核心护盾'});}
   else if(e.phase===2&&e.hp<=e.max*.32){e.phase=3;e.hp=e.max*.32;r.m.ventUntil=0;event(r,'notice',{text:'阶段三：去地下泄压，核心只暴露 16 秒'});}
  }
+ return true;
 }
+function stepBullets(r,dt){for(const b of Object.values(r.bullets)){if(b.born>=r.time)continue;const run=Math.min(b.speed*dt,b.range);if(run<=0||resolve(r,b,run)){delete r.bullets[b.id];continue;}b.x+=b.d.x*run;b.y+=b.d.y*run;b.z+=b.d.z*run;b.range-=run;if(b.range<.001)delete r.bullets[b.id];}}
 function reload(p){const w=WEAPONS[p.weapon];if(p.reload<=0&&w.mag&&p.ammo[p.weapon]<w.mag&&p.stock[p.weapon]>0)p.reload=w.reload;}
 function use(r,p){if(p.interact>r.time||p.latch>r.time)return;p.interact=r.time+.4;p.hand=r.time+1.35;
- const allies=Object.values(r.players).filter(q=>q!==p&&q.down&&!q.dead&&distances(p,q)<2.4).sort((a,b)=>distances(a,p)-distances(b,p));
- if(allies.length){const q=allies[0];q.down=0;q.health=q.max*.42;q.immune=r.time+2.6;event(r,'notice',{text:`${p.name} 救起了 ${q.name}`});return;}
+ const allies=Object.values(r.players).filter(q=>q!==p&&q.team===p.team&&q.down&&!q.dead&&distances(p,q)<2.4).sort((a,b)=>distances(a,p)-distances(b,p));
+ if(allies.length){const q=allies[0];q.down=0;q.pvpRespawn=0;q.health=q.max*.42;q.immune=r.time+2.6;event(r,'notice',{text:`${p.name} 救起了 ${q.name}`});return;}
  const pad=r.world.pads.filter(b=>distances(b,p)<2.45).sort((a,b)=>distances(a,p)-distances(b,p))[0];
  if(pad){
   if(pad.type==='exit'){if(!r.ready){event(r,'notice',{to:p.id,text:r.boss?'首领尚未击破':`还剩 ${5-r.elites} 只精英`});return;}if(r.stage===4){r.won=true;event(r,'notice',{text:'撤离成功，五区已清除'});}else startStage(r,r.stage+1);return;}
@@ -129,13 +149,13 @@ function castSkill(r,e,p){
  case 'fan':e.open=r.time+2.5;hazard(r,'fan',e,10,.45,.25,n,{angle:e.face,cone:.55,los:true});break;
  case 'mines':for(const j of [-1,1])hazard(r,'mine',{x:p.x+j*1.6,y:p.y,z:p.z+(j===1?1.5:-.4)},1.65,1,12,n+7,{hp:36,one:true});break;
  case 'push':if(!r.m.on)hazard(r,'push',e,15,.48,.30,n,{angle:e.face,cone:.55,los:true,force:2.4});break;
- case 'hook':if(clear){const v=dir(p,e);shove(r,p,v.x*2.15,v.z*2.15);damagePlayer(r,p,n);event(r,'beam',{x:e.x,y:e.y+1,z:e.z,ex:p.x,ey:p.y+1,ez:p.z});}break;
- case 'leap':{const h=hazard(r,'leap',loc,3.2,.72,.48,n+8,{force:1.4});h.leaper=e.id;break;}
+ case 'hook':if(clear)enemyFire(r,e,p,n,{pull:true,speed:10});break;
+ case 'leap':{const h=hazard(r,'leap',loc,3.2,.72,.48,n+8,{force:1.4});h.leaper=e.id;e.leapAt=h.start;break;}
  case 'flame':hazard(r,'flame',e,9,.42,2.25,n*.45,{angle:e.face,cone:.58,los:true});break;
  case 'link':{const ally=Object.values(r.mob).filter(q=>q!==e&&q.elite&&Math.abs(q.y-e.y)<.7).sort((a,b)=>near(a,e)-near(b,e))[0];(ally??e).ward=r.time+5;if(ally)event(r,'beam',{x:e.x,y:e.y+1,z:e.z,ex:ally.x,ey:ally.y+1,ez:ally.z});break;}
  case 'molten':for(let i=0;i<4;i++){const a=i*Math.PI*.5;hazard(r,'magma',{x:p.x+Math.cos(a)*2.6,y:p.y,z:p.z+Math.sin(a)*2.6},2.05,.85,4,n*.48);}if(r.m.on)e.open=r.time+2.8;break;
  case 'clone':{const q=spawnMob(r,{x:e.x,y:e.y,z:e.z},'cloneDecoy','镜步者·残影');q.expires=r.time+5;for(const ss of [-1,1]){const x=e.x+ss*4;if(fits(r.world,r.m,r.destroyed,x,e.y,e.z,1.8)){e.x=x;break;}}break;}
- case 'pierce':{const hit=cover(r,eye(e),eye(p));if(hit.part?.hp){hurtBlock(r,hit.part,130);damagePlayer(r,p,n*.66);}else if(!hit.part)damagePlayer(r,p,n);event(r,'beam',{x:e.x,y:e.y+1,z:e.z,ex:p.x,ey:p.y+.8,ez:p.z});break;}
+ case 'pierce':enemyFire(r,e,p,n,{pierce:true,speed:16});break;
  case 'silence':hazard(r,'silence',loc,4,.7,5,0);break;
  case 'flank':for(const side of [-1,1]){const x=p.x+side*6,z=p.z-2;if(fits(r.world,r.m,r.destroyed,x,p.y,z,1.8)){e.x=x;e.z=z;hazard(r,'leap',e,2,.65,.3,n);break;}}break;
  case 'reflect':e.ward=r.time+2.6;break;
@@ -145,7 +165,7 @@ function castSkill(r,e,p){
  case 'demolish':{const b=r.world.parts.filter(b=>b.hp&&partActive(b,r.m,r.destroyed)&&Math.abs(b.y-p.y)<2).sort((a,b)=>near(partPosition(a,r.m),p)-near(partPosition(b,r.m),p))[0];const q=b?{...partPosition(b,r.m),y:p.y}:loc;hazard(r,'demolish',q,3.1,1.95,.48,n+9,{hp:63,block:b?.id});break;}
  case 'latch':{const q=Object.values(r.players).filter(q=>!q.dead&&!q.down&&q.hand>r.time).sort((a,b)=>near(a,e)-near(b,e))[0]??p;hazard(r,'latch',q,2.35,.65,2,0);break;}
  case 'boss':{const phase=e.phase;if(phase===1)hazard(r,'crane',loc,4.5,1,.5,31,{force:1.8});if(phase===2)for(const x of [-13,-6,0,6,13])hazard(r,'sweep',{x,y:4,z:-4},1.7,.65+(x+13)*.10,.36,32,{long:23});if(phase===3)for(const q of Object.values(r.players).filter(q=>!q.dead&&!q.down))hazard(r,'magma',q,3.7,.82,3.3,22);break;}
- default: if(k==='crawler')melee(r,e,p,n+2);else if(clear){damagePlayer(r,p,n*.75);event(r,'enemyShot',{x:e.x,y:e.y+1,z:e.z,ex:p.x,ey:p.y+.75,ez:p.z});}
+ default: if(k==='crawler')melee(r,e,p,n+2);else if(clear)enemyFire(r,e,p,n*.75);
  }
 }
 function stepMob(r,e,dt){
@@ -186,8 +206,8 @@ export function tick(r,dt){
  const list=Object.values(r.players);if(!list.length)return;
  if(r.m.lockUntil<r.time)r.m.lockSide=0;
  if(r.stage===0||r.stage===2){if(r.stage!==2||!r.m.on){const a=Math.sin(r.time*.42);r.m.railX=a*11;} }
- for(const p of list){p.slow=false;p.silenced=false;if(p.down&&p.down<r.time){p.down=0;p.dead=true;}}
- const active=list.filter(p=>!p.dead&&!p.down);if(!active.length){r.retry=true;r.paused=false;event(r,'notice',{text:'小队失去战斗能力，重试检查点'});return;}
+ for(const p of list){p.slow=false;p.silenced=false;if(p.pvpRespawn&&p.pvpRespawn<=r.time){resetPlayer(r,p);p.teleport=(p.teleport??0)+1;event(r,'notice',{to:p.id,text:'已在本队检查点重生'});}else if(p.down&&p.down<r.time){p.down=0;p.dead=true;}}
+ const active=list.filter(p=>!p.dead&&!p.down);if(!active.length&&!list.some(p=>p.pvpRespawn>r.time)){r.retry=true;r.paused=false;event(r,'notice',{text:'小队失去战斗能力，重试检查点'});return;}
  applyHazards(r,active);
  for(const p of active){if(p.dead||p.down)continue;
   if((p.last??0)+.55<r.time)p.input=cleanInput();const i=p.input,a=p.action;p.action={};
@@ -195,14 +215,17 @@ export function tick(r,dt){
   if(a.use)use(r,p);if(stage!==r.stage||r.won)return;
   if(a.heal&&p.kit>0&&p.health<p.max){p.kit--;p.health=Math.min(p.max,p.health+52+p.build[2]*4);event(r,'pickup',{to:p.id,text:'使用医疗包'});}
   p.wait=Math.max(0,p.wait-dt);if(p.reload>0){p.reload=Math.max(0,p.reload-dt);if(p.reload===0){const j=p.weapon,n=Math.min(p.stock[j],WEAPONS[j].mag-p.ammo[j]);p.ammo[j]+=n;p.stock[j]-=n;}}
+  const ox=p.x,oz=p.z;
   if(a.reload)reload(p);locomotion(p,{...i,jump:a.jump,slide:a.slide},dt,r.world,r.m,r.destroyed);if(i.fire||a.trigger)fire(r,p);pick(r,p);
-  if(p.y<-.4){const f=r.world.spawn;Object.assign(p,f,{vy:0,grounded:true});damagePlayer(r,p,9);}
+  p.stuckFor=(i.x||i.z)&&Math.abs(p.x-ox)+Math.abs(p.z-oz)<.007?(p.stuckFor??0)+dt:0;
+  if(p.stance==='stand'&&p.grounded&&(p.safeAt??0)<r.time&&fits(r.world,r.m,r.destroyed,p.x,p.y,p.z,STANCES.stand,.5)){p.safeAt=r.time+.38;p.safe={x:p.x,y:p.y,z:p.z};}
+  if(p.y<-.4){Object.assign(p,checkpointPos(r,p),{vy:0,grounded:true,teleport:(p.teleport??0)+1});damagePlayer(r,p,9);}
   if((p.envAt??0)<r.time){p.envAt=r.time+.65;if(r.stage===2&&!r.m.on&&p.y<.9&&Math.abs(p.z+11)<5&&Math.abs(Math.abs(p.x)-10)<4.5)damagePlayer(r,p,8);if(r.stage===3&&Math.abs(p.y-4)<.8&&Math.abs(p.z+10)<12&&Math.abs(p.x-(r.m.on?9:-9))<1.4&&r.time%3>1.8)damagePlayer(r,p,12);}
  }
- for(const e of Object.values(r.mob))if(r.mob[e.id])stepMob(r,e,dt);
+ stepBullets(r,dt);for(const e of Object.values(r.mob))if(r.mob[e.id])stepMob(r,e,dt);
 }
 export function snapshot(r,id){
  return {t:'state',you:id,code:r.code,stage:r.stage,time:r.time,elites:r.elites,boss:r.boss,ready:r.ready,retry:r.retry,won:r.won,paused:r.paused,m:r.m,destroyed:r.destroyed,players:Object.values(r.players).map(p=>{
- const {id,name,x,y,z,yaw,pitch,health,max,armor,defense,energy,stance,down,dead,level,xp,points,build,weapon,ammo,stock,kit,seq,kills,mods,vote,reload}=p;
- return {id,name,x,y,z,yaw,pitch,health,max,armor,defense,energy,stance,down,dead,level,xp,points,build,weapon,ammo,stock,kit,seq,kills,mods,vote,reload};}),mob:Object.values(r.mob).map(({id,x,y,z,kind,name,elite,max,hp,face,cast,hit,ward,phase,twin,shadow,open})=>({id,x,y,z,kind,name,elite,max,hp,face,cast,hit,ward,phase,twin,shadow,open})),drops:Object.values(r.drops),haz:Object.values(r.haz).map(({id,kind,x,y,z,rad,start,end,long,angle,cone,hp})=>({id,kind,x,y,z,rad,start,end,long,angle,cone,hp})),ev:r.ev.filter(e=>!e.to||e.to===id).slice(-24)};
+ const {id,name,team,pvpKills,pvpRespawn,teleport,fireAt,x,y,z,yaw,pitch,health,max,armor,defense,energy,stance,down,dead,level,xp,points,build,weapon,ammo,stock,kit,seq,kills,mods,vote,reload}=p;
+ return {id,name,team,pvpKills,pvpRespawn,teleport,fireAt,x,y,z,yaw,pitch,health,max,armor,defense,energy,stance,down,dead,level,xp,points,build,weapon,ammo,stock,kit,seq,kills,mods,vote,reload};}),mob:Object.values(r.mob).map(({id,x,y,z,kind,name,elite,max,hp,face,cast,hit,ward,phase,twin,shadow,open,fireAt,dash,leapAt})=>({id,x,y,z,kind,name,elite,max,hp,face,cast,hit,ward,phase,twin,shadow,open,fireAt,dash:!!dash,leapAt})),bullets:Object.values(r.bullets).map(({id,x,y,z,d,speed,team,w,born})=>({id,x,y,z,d,speed,team,w,born})),drops:Object.values(r.drops),haz:Object.values(r.haz).map(({id,kind,x,y,z,rad,start,end,long,angle,cone,hp})=>({id,kind,x,y,z,rad,start,end,long,angle,cone,hp})),ev:r.ev.filter(e=>!e.to||e.to===id).slice(-24)};
 }

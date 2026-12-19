@@ -110,9 +110,11 @@ export function partActive(b,m,destroyed={}){
  if(destroyed[b.id])return false;
  return !b.active||(b.active==='cable'&&!destroyed['service-cable'])||(b.active==='whenOn'&&m.on)||(b.active==='whenOff'&&!m.on)||(b.active==='lockLeft'&&m.lockSide===-1)||(b.active==='lockRight'&&m.lockSide===1);
 }
+const axes=['x','y','z'];
 export function rayBox(o,d,x,y,z,w,h,l,max=Infinity){
  let a=0,b=max;
- for(const [k,c,s] of [['x',x,w],['y',y,h],['z',z,l]]){const lo=c-s*.5,hi=c+s*.5;if(Math.abs(d[k])<1e-8){if(o[k]<lo||o[k]>hi)return Infinity;continue;}let p=(lo-o[k])/d[k],q=(hi-o[k])/d[k];if(p>q)[p,q]=[q,p];a=Math.max(a,p);b=Math.min(b,q);if(a>b)return Infinity;}
+ for(const k of axes){const c=k==='x'?x:k==='y'?y:z,half=(k==='x'?w:k==='y'?h:l)*.5,lo=c-half,hi=c+half,delta=d[k],start=o[k];
+  if(Math.abs(delta)<1e-8){if(start<lo||start>hi)return Infinity;continue;}const p=(lo-start)/delta,q=(hi-start)/delta;a=Math.max(a,Math.min(p,q));b=Math.min(b,Math.max(p,q));if(a>b)return Infinity;}
  return a;
 }
 const cell=(x,z)=>`${Math.floor(x/5)}:${Math.floor(z/5)}`;
