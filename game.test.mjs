@@ -20,6 +20,19 @@ test('五关五层次递进、25 个不同精英技能，且每层楼梯上下�
    Object.assign(p,{x:s.x,y:s.y+4,z:s.end-.78,yaw:0,grounded:true,stance:'stand'});for(let j=0;j<180;j++)locomotion(p,{z:-1},step,w,{on:false},{});assert.ok(Math.abs(p.y-s.y)<.08,`${i}/${s.id} 下行 ${JSON.stringify(p)}`);}
  }
 });
+test('楼梯两侧护栏阻挡侧滑坠落与钻入梯井',()=>{
+ for(let i=0;i<5;i++){
+  const w=makeWorld(i),m={on:false},d={};
+  for(const s of w.stairs){
+   const z=(s.start+s.end)/2,edge=s.w/2-.3;
+   assert.equal(fits(w,m,d,s.x,s.y+2,z,1.73),true,`${i}/${s.id} 梯面中线应可站立`);
+   for(const y of [s.y,s.y+2]){
+    assert.equal(fits(w,m,d,s.x+edge,y,z,1.73),false,`${i}/${s.id} 右侧护栏应阻挡 y=${y}`);
+    assert.equal(fits(w,m,d,s.x-edge,y,z,1.73),false,`${i}/${s.id} 左侧护栏应阻挡 y=${y}`);
+   }
+  }
+ }
+});
 test('站、蹲、趴、冲刺滑铲、跳跃、掩体和排水物理',()=>{
  const w=makeWorld(1),m={on:false},dead={};assert.equal(fits(w,m,dead,0,0,-9,1.73),false);assert.equal(fits(w,m,dead,0,0,-9,1.08),false);assert.equal(fits(w,m,dead,0,0,-9,.56),true);
  assert.equal(partActive(w.parts.find(b=>b.id==='watergate'),m),true);m.on=true;assert.equal(partActive(w.parts.find(b=>b.id==='watergate'),m),false);

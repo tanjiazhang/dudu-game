@@ -31,6 +31,7 @@ echo 正在启动游戏服务。请保持窗口打开，服务不会自动打开
 if /i "%~1"=="--local" (
     node "%~dp0server.mjs"
 ) else (
+    set "HOST=0.0.0.0"
     node "%~dp0server.mjs" --lan
 )
 set "SERVER_EXIT=%errorlevel%"

@@ -167,8 +167,8 @@ export class View{
    const fov=meta.ads&&me.weapon===1?26:meta.ads?61:meta.sprint?77:72;if(Math.abs(this.camera.fov-fov)>.03){this.camera.fov=T.MathUtils.lerp(this.camera.fov,fov,1-Math.exp(-dt*13));this.camera.updateProjectionMatrix();}
    _q.copy(_p).addScaledVector(_d.set(dir.x,dir.y,dir.z),25);
    if(first)this.camera.position.copy(_p);
-   else{const s=meta.shoulder??1,a=Math.cos(look.yaw)*.65*s,b=-Math.sin(look.yaw)*.65*s;
-    soft.set(-dir.x*3.5+a,-dir.y*3.5+.30,-dir.z*3.5+b);const len=soft.length();soft.normalize();const hit=rayWorld(this.world,m,state.destroyed,_p,soft,len);
+   else{const s=meta.shoulder??1,a=Math.cos(look.yaw)*1.15*s,b=-Math.sin(look.yaw)*1.15*s;
+    soft.set(-dir.x*5.2+a,-dir.y*5.2+.40,-dir.z*5.2+b);const len=soft.length();soft.normalize();const hit=rayWorld(this.world,m,state.destroyed,_p,soft,len);
     this.camera.position.copy(_p).addScaledVector(soft,Math.max(.05,hit.t-.25));}
    this.camera.lookAt(_q);this.fp.visible=first&&!dead&&!(meta.ads&&me.weapon===1);this.recoil=T.MathUtils.lerp(this.recoil,0,1-Math.exp(-dt*13));
    this.fp.position.set(meta.ads?.04:.32+Math.sin(t*4)*.008,-.28+Math.abs(bob)*.45,-.56+this.recoil*.18);this.fp.rotation.set(this.recoil*.25,me.weapon===2?-.14-this.recoil*1.42:0,me.weapon===2?-.36-this.recoil:.02);

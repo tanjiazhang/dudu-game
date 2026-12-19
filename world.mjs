@@ -31,6 +31,7 @@ export function makeWorld(index){
  for(let f=0;f<3;f++)slab(f);
  for(const s of stairs){for(let j=0;j<16;j++){
   const z=s.start-(j+.5)*.625,h=(j+1)*.25;add(s.x,s.y+h/2,z,s.w,h,.637,'step',{solid:false});
+  const railH=h+1.05;add(s.x-s.w/2+.12,s.y+railH/2,z,.24,railH,.66,'rail');add(s.x+s.w/2-.12,s.y+railH/2,z,.24,railH,.66,'rail');
  }
   add(s.x-1.8,s.y+4.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});add(s.x+1.8,s.y+4.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});
  }
