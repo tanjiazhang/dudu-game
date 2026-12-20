@@ -1,5 +1,16 @@
-import {makeWorld,makeDuelWorld,duelMapId,STAGES,WEAPONS,NADES,STANCES,BUBBLE,clamp,floorOf,aim,rayWorld,rayBox,partActive,partPosition,fits,locomotion,support,playerHit} from './world.mjs';
+import {makeWorld,makeDuelWorld,duelMapId,STAGES,STAGE_COUNT,FINAL_STAGE,WEAPONS,NADES,STANCES,BUBBLE,clamp,floorOf,aim,rayWorld,rayBox,partActive,partPosition,fits,locomotion,support,playerHit} from './world.mjs';
 const TAU=2*Math.PI;
+// 最终关由 30 关元数据决定；前 5 关的旧 boss 重试路径仍由 r.boss 语义保证。
+const isFinal=n=>n===FINAL_STAGE||!!STAGES[n]?.final;
+const eliteTotal=n=>STAGES[n]?.elites?.length??5;
+const mechanicOf=n=>STAGES[n]?.mechanic??'none';
+// 难度饱和曲线：n<5 时逐点等于原线性值，之后每关只加 0.25 并在 n=16 后封顶，
+// 让 30 关的血量/伤害/攻速/速度保持有限正值。
+const tier=n=>n<5?n:4+Math.min(n-4,12)*.25;
+// 拓扑回退：topo 缺省（第 1 关/单挑）时逐项等于旧 3 层 48×52 场地常量，比例系数为 1。
+const topoOf=r=>{const t=r.world?.topo??null,floorH=t?.floorH??4,levels=t?.levels??3,hx=t?.hx??24,hz=t?.hz??26;
+ const floors=Array.isArray(t?.floors)&&t.floors.length?t.floors:Array.from({length:levels},(_,i)=>i*floorH);
+ return {t,floorH,levels,hx,hz,sx:hx/24,sz:hz/26,floors,spawn:t?.spawn??{x:0,y:0,z:22},mid:Math.min(1,levels-1)*floorH};};
 const distances=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const near=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const flat=(a,b)=>Math.atan2(b.x-a.x,b.z-a.z);
@@ -9,18 +20,21 @@ export const TALENTS=['突击','精确','坚守'];
 export const DUEL={deaths:10,respawn:3,immune:2,supplyEvery:60};
 export function makeRoom(code='单人训练',solo=false,mode='coop',map){const r={code,solo,mode:mode==='duel'?'duel':'coop',players:{},time:0,next:0,ev:[],stage:0,paused:false,won:false,duelWinner:null,nades:{}};if(r.mode==='duel'){r.duelMap=duelMapId(map);startDuel(r);}else startStage(r,0);return r;}
 export function startDuel(r){
- r.stage=0;r.world=makeDuelWorld(r.duelMap);r.m={on:false,railX:-8,lockSide:0,lockUntil:0,carts:{},ventUntil:0};r.mob={};r.drops={};r.haz={};r.bullets={};r.nades={};r.blocks={};r.destroyed={};r.elites=0;r.boss=false;r.ready=false;r.won=false;r.retry=false;r.duelWinner=null;r.supplyAt=r.time+DUEL.supplyEvery;
+ r.stage=0;r.world=makeDuelWorld(r.duelMap);r.railPart=false;r.m={on:false,railX:-8,lockSide:0,lockUntil:0,carts:{},ventUntil:0};r.mob={};r.drops={};r.haz={};r.bullets={};r.nades={};r.blocks={};r.destroyed={};r.elites=0;r.boss=false;r.ready=false;r.won=false;r.retry=false;r.duelWinner=null;r.supplyAt=r.time+DUEL.supplyEvery;
  for(const p of Object.values(r.players)){p.deaths=0;p.pvpKills=0;resetPlayer(r,p);}
  event(r,'stage',{stage:0});
 }
 export function startStage(r,n){
- r.stage=n;r.world=makeWorld(n);r.m={on:false,railX:-8,lockSide:0,lockUntil:0,carts:{},ventUntil:0};r.mob={};r.drops={};r.haz={};r.bullets={};r.nades={};r.blocks={};r.destroyed={};r.elites=0;r.boss=false;r.ready=false;r.won=false;r.retry=false;r.supplyAt=r.time+DUEL.supplyEvery;
+ r.stage=n;r.world=makeWorld(n);r.railPart=r.world.parts.some(b=>b.move==='rail');r.m={on:false,railX:-8,lockSide:0,lockUntil:0,carts:{},ventUntil:0};r.mob={};r.drops={};r.haz={};r.bullets={};r.nades={};r.blocks={};r.destroyed={};r.elites=0;r.boss=false;r.ready=false;r.won=false;r.retry=false;r.supplyAt=r.time+DUEL.supplyEvery;
  for(const pos of r.world.patrols){const [name,kind,hint]=STAGES[n].elites[pos.n];const e=spawnMob(r,pos,kind,name,true,hint);e.order=pos.n;if(kind==='twin'){const b=spawnMob(r,{...pos,x:pos.x+2.25,z:pos.z-.6},'twin','棱甲双生·影体',true,hint);e.twin=b.id;b.twin=e.id;b.shadow=true;}}
- for(let f=0;f<3;f++)for(let k=0;k<3+Math.floor(n/2);k++)spawnMob(r,{x:[-11,11,2,-11,7][k],y:f*4,z:[-18,11,-6,3,-22][k]},k%3===0?'crawler':'grunt',k%3===0?'蚀化爬行者':'残响卫兵');
+ // 每层杂兵数封顶 5（与原 5 个出生点一一对应），前 5 关仍是 3/3/4/4/5。
+ const mobCount=clamp(3+Math.floor(n/2),3,5);
+ const {levels,floorH,hx,hz,sx,sz}=topoOf(r);
+ for(let f=0;f<levels;f++)for(let k=0;k<mobCount;k++)spawnMob(r,{x:clamp([-11,11,2,-11,7][k]*sx,-hx+2,hx-2),y:f*floorH,z:clamp([-18,11,-6,3,-22][k]*sz,-hz+2,hz-2)},k%3===0?'crawler':'grunt',k%3===0?'蚀化爬行者':'残响卫兵');
  for(let j=0;j<r.world.items.length;j++)drop(r,r.world.items[j],['health','ammo','armor'][j%3]);
  for(const p of Object.values(r.players))resetPlayer(r,p);event(r,'stage',{stage:n});
 }
-function checkpointPos(r,p,boss=r.boss&&!r.ready){if(r.mode==='duel')return p.team==='red'?{x:0,y:0,z:-22}:{x:0,y:0,z:22};const n=Object.values(r.players).filter(q=>q.team===p.team).indexOf(p);return {x:(r.solo?0:p.team==='red'?6:-6)+Math.max(0,n)*1.25,y:boss?8:0,z:boss?13:22};}
+function checkpointPos(r,p,boss=r.boss&&!r.ready){if(r.mode==='duel')return p.team==='red'?{x:0,y:0,z:-22}:{x:0,y:0,z:22};const {levels,floorH,hx,hz,spawn}=topoOf(r),n=Object.values(r.players).filter(q=>q.team===p.team).indexOf(p);return {x:clamp((r.solo?0:p.team==='red'?6:-6)+Math.max(0,n)*1.25,-hx/2,hx/2),y:boss?(levels-1)*floorH:(spawn.y??0),z:boss?clamp(spawn.z-9*hz/26,-hz+2,hz-2):spawn.z};}
 function resetPlayer(r,p,boss=false){Object.assign(p,checkpointPos(r,p,boss));p.safe={x:p.x,y:p.y,z:p.z};p.pvpRespawn=0;p.slideQueue=0;p.unstuckAt=0;
  Object.assign(p,{yaw:r.mode==='duel'&&p.team==='red'?Math.PI:0,pitch:0,health:p.max,armor:p.defense,energy:100,stance:'stand',slide:0,vy:0,grounded:true,down:0,dead:false,silenced:false,slow:false,wait:0,reload:0,interact:0,action:{},input:cleanInput(),vote:false,wasFiring:false,latch:0,hand:0,ray:null,nades:NADES.map(n=>n.count),armed:null,blindUntil:0,immune:r.time+(r.mode==='duel'?DUEL.immune:1.5)});
  p.ammo=WEAPONS.map((w,i)=>boss?Math.max(p.ammo[i],Math.floor(w.mag/2)):w.mag);p.stock=WEAPONS.map((w,i)=>boss?Math.max(p.stock[i],Math.floor(w.stock/2)):w.stock);}
@@ -39,6 +53,7 @@ export function command(r,p,msg){if(!p||!msg||typeof msg!=='object')return;
  if(msg.a==='pause'){if(r.solo||checkpoint(r,p)||p.vote){p.vote=!p.vote;recheckPause(r);if(!r.solo)event(r,'notice',{text:r.paused?'小队已暂停':p.vote?'已发出检查点暂停投票':'已取消暂停投票'});}else event(r,'notice',{to:p.id,text:'小队只能在出生检查点投票暂停'});return;}
  if(msg.a==='retry'&&r.retry){if(r.boss){delete r.mob.boss;r.haz={};r.bullets={};r.m.ventUntil=0;r.m.on=false;r.retry=false;for(const q of Object.values(r.players))resetPlayer(r,q,true);spawnBoss(r);}else startStage(r,r.stage);return;}
  if(msg.a==='new'&&r.won){if(r.mode==='duel'){startDuel(r);return;}for(const q of Object.values(r.players))Object.assign(q,{level:1,xp:0,max:100,defense:30,points:0,build:[0,0,0],mods:[0,0,0],kit:1,kills:0});startStage(r,0);return;}
+ if(msg.a==='gmStage'&&r.mode!=='duel'&&Number.isInteger(msg.v)&&msg.v>=0&&msg.v<STAGES.length){r.paused=false;startStage(r,msg.v);event(r,'notice',{text:`GM：已切换至第 ${msg.v+1} 战区 · ${STAGES[msg.v].name}`});return;}
  if(r.retry||r.won||p.dead||p.down)return;
  if(msg.a==='unstuck'){
   if((p.unstuckAt??0)>r.time){event(r,'notice',{to:p.id,text:'脱困功能尚在冷却'});return;}
@@ -56,17 +71,63 @@ export function command(r,p,msg){if(!p||!msg||typeof msg!=='object')return;
  if(['jump','slide','reload','use','heal'].includes(msg.a))p.action[msg.a]=true;
 }
 function event(r,type,more={}){r.ev.push({id:++r.next,type,time:r.time,...more});if(r.ev.length>64)r.ev.shift();}
-function spawnMob(r,pos,kind,name,elite=false,hint=''){
- const n=r.stage,base=elite?246+46*n:62+16*n,max=base+(kind==='twin'?-42:0),id=`e${++r.next}`;
- const e={id,x:pos.x,y:pos.y,z:pos.z,home:{...pos},kind,name,elite,hint,max,hp:max,attack:1.1+Math.random()*1.2,cast:0,face:0,ward:0,open:0,order:-1};r.mob[id]=e;return e;
+// 布怪防撞：新地图的小房子墙/掩体/立柱会压到旧的固定出生点上。
+// 出生点必须同时满足：不与实心件相交、脚下有同层楼板、且至少存在一个 AI 可行移动方向（否则怪出不来也打不到）。
+// 不满足时按确定性环形序列在同层就近寻找合法空位，home 也一并修正，避免回巢到嵌入点。
+function safeMobPos(r,pos,kind,h){
+ if(kind==='boss')return pos; // bossPos 已按 fits 挑过候选
+ const {hx,hz,floors}=topoOf(r),lx=Math.max(2,hx-1),lz=Math.max(2,hz-1);
+ const decks=r.world.parts.filter(b=>b.solid&&(b.kind==='deck'||b.kind==='foundation'));
+ const onFloor=(x,y,z)=>decks.some(b=>Math.abs(b.y+b.h*.5-y)<.05&&Math.abs(x-b.x)<=b.w*.5-.4&&Math.abs(z-b.z)<=b.d*.5-.4);
+ const mobile=(x,y,z)=>[0,.82,-.82,1.45,-1.45].some(a=>{
+  const nx=x+Math.sin(a)*3.4/60,nz=z+Math.cos(a)*3.4/60;
+  return fits(r.world,r.m,r.destroyed,nx,y,nz,1.58,.39);});
+ const ok=(x,y,z)=>fits(r.world,r.m,r.destroyed,x,y,z,h,.39)
+  &&fits(r.world,r.m,r.destroyed,x,y,z,1.58,.39)
+  &&onFloor(x,y,z)&&mobile(x,y,z);
+ const findAt=y=>{
+  if(ok(pos.x,y,pos.z))return {x:pos.x,y,z:pos.z};
+  for(let ring=1;ring<=12;ring++){
+   const n=12+ring*4;
+   for(let k=0;k<n;k++){
+    const a=k*TAU/n+ring*.37,x=clamp(pos.x+Math.cos(a)*ring*.8,-lx,lx),z=clamp(pos.z+Math.sin(a)*ring*.8,-lz,lz);
+    if(ok(x,y,z))return {x,y,z};
+   }
+  }
+  // 挑空/局部小房子的上层楼板只在部分区域，环形近邻不够时按确定性网格覆盖全场。
+  for(let gx=-lx;gx<=lx;gx+=2.4)for(let gz=-lz;gz<=lz;gz+=2.4){
+   const x=clamp(gx,-lx,lx),z=clamp(gz,-lz,lz);
+   if(ok(x,y,z))return {x,y,z};
+  }
+  return null;
+ };
+ // 优先同层，再按楼层差从近到远回退，绝不留下悬空错层怪。
+ const order=[...new Set([pos.y,...floors])].sort((a,b)=>Math.abs(a-pos.y)-Math.abs(b-pos.y));
+ for(const y of order){const p=findAt(y);if(p)return p;}
+ return pos;
 }
-function spawnBoss(r){const e=spawnMob(r,{x:0,y:4,z:-19},'boss','断层主宰',true);delete r.mob[e.id];Object.assign(e,{id:'boss',hp:1800,max:1800,phase:1,attack:2.1});r.mob.boss=e;r.boss=true;event(r,'boss',{x:e.x,y:e.y,z:e.z});event(r,'notice',{text:'警告：断层主宰已进入环廊'});}
+function spawnMob(r,pos,kind,name,elite=false,hint=''){
+ const p=safeMobPos(r,pos,kind,mobHeight({kind,elite}));
+ const t=tier(r.stage),base=elite?246+46*t:62+16*t,max=base+(kind==='twin'?-42:0),id=`e${++r.next}`;
+ const e={id,x:p.x,y:p.y,z:p.z,home:{...p},kind,name,elite,hint,max,hp:max,attack:clamp(1.1+Math.random()*1.2,.5,2.3),cast:0,face:0,ward:0,open:0,order:-1};r.mob[id]=e;return e;
+}
+// 首领出生点优先用 topo.boss，y 吸附到有效楼层、x/z 收进场地；不合法或落在实心部件内时按拓扑推导候选。
+function bossPos(r){
+ const {t,hx,hz,floors,mid}=topoOf(r),lx=Math.max(0,hx-2),lz=Math.max(0,hz-2);
+ const fix=p=>({x:clamp(p.x,-lx,lx),y:floors.reduce((a,b)=>Math.abs(b-p.y)<Math.abs(a-p.y)?b:a,floors[0]??0),z:clamp(p.z,-lz,lz)});
+ const base=fix({x:0,y:mid,z:-19*hz/26}),b=t?.boss;
+ const cand=[...(b&&Number.isFinite(b.x)&&Number.isFinite(b.y)&&Number.isFinite(b.z)?[fix(b)]:[]),base];
+ for(const f of floors)for(const [dx,dz] of [[0,0],[3,0],[-3,0],[0,3],[0,-3],[6,0],[-6,0]])cand.push(fix({x:base.x+dx,y:f,z:base.z+dz}));
+ return cand.find(q=>fits(r.world,r.m,r.destroyed,q.x,q.y,q.z,3.35,1.15))??cand[0];
+}
+function spawnBoss(r){const e=spawnMob(r,bossPos(r),'boss','断层主宰',true);delete r.mob[e.id];Object.assign(e,{id:'boss',hp:1800,max:1800,phase:1,attack:2.1});r.mob.boss=e;r.boss=true;event(r,'boss',{x:e.x,y:e.y,z:e.z});event(r,'notice',{text:'警告：断层主宰已进入环廊'});}
 function drop(r,pos,kind,owner){if(r.mode==='duel'&&kind==='ammo')return;const id=`d${++r.next}`;r.drops[id]={id,x:pos.x,y:pos.y,z:pos.z,kind,owner};}
 function randomSupplyPos(r){
- const taken=Object.values(r.drops),people=Object.values(r.players);
+ const taken=Object.values(r.drops),people=Object.values(r.players),{levels,floorH,hx,hz,sx,sz}=topoOf(r);
+ const lx=Math.max(0,hx-2),lz=Math.max(0,hz-2);
  for(let i=0;i<90;i++){
-  const f=r.mode==='duel'?0:Math.floor(Math.random()*3),y=f*4;
-  const x=Math.round((Math.random()*42-21)*2)/2,z=Math.round((Math.random()*44-22)*2)/2;
+  const f=r.mode==='duel'?0:Math.floor(Math.random()*levels),y=f*floorH;
+  const x=clamp(Math.round((Math.random()*42-21)*sx*2)/2,-lx,lx),z=clamp(Math.round((Math.random()*44-22)*sz*2)/2,-lz,lz);
   if(!fits(r.world,r.m,r.destroyed,x,y,z,STANCES.stand,.6))continue;
   if(Math.abs(support(r.world,r.m,r.destroyed,x,z,y+.06)-y)>.05)continue;
   if(taken.some(d=>Math.hypot(d.x-x,d.z-z)<4.5))continue;
@@ -107,7 +168,7 @@ function kill(r,e,p){
  const party=Object.values(r.players);for(const q of party)xp(r,q,e.kind==='boss'?185:e.elite?75:20);
  if(e.kind==='boss'){r.ready=true;event(r,'notice',{text:'断层主宰已击破，回上层终端完成撤离！'});return;}
  if(e.elite){const partner=r.mob[e.twin];if(!partner)r.elites++;for(const q of party){const slot=q.weapon;q.mods[slot]++;event(r,'notice',{to:q.id,text:`获得个人改件：${WEAPONS[slot].short}威力提高`});}drop(r,e,'health');
-  if(r.elites>=5){if(r.stage===4&&!r.boss)spawnBoss(r);else if(r.stage!==4)r.ready=true;}}
+  if(r.elites>=eliteTotal(r.stage)){if(isFinal(r.stage)&&!r.boss)spawnBoss(r);else if(!isFinal(r.stage))r.ready=true;}}
  else if(Math.random()<.68)drop(r,e,['health','ammo','armor'][Math.floor(Math.random()*3)]);
 }
 const mobHeight=e=>e.kind==='boss'?3.35:e.kind==='crawler'?.78:e.kind==='twin'?1.9:e.elite?1.98:1.57;
@@ -162,7 +223,10 @@ function use(r,p){if(p.interact>r.time||p.latch>r.time)return;p.interact=r.time+
  if(allies.length){const q=allies[0];q.down=0;q.pvpRespawn=0;q.health=q.max*.42;q.immune=r.time+2.6;event(r,'notice',{text:`${p.name} 救起了 ${q.name}`});return;}
  const pad=r.world.pads.filter(b=>distances(b,p)<2.45).sort((a,b)=>distances(a,p)-distances(b,p))[0];
  if(pad){
-  if(pad.type==='exit'){if(!r.ready){event(r,'notice',{to:p.id,text:r.boss?'首领尚未击破':`还剩 ${5-r.elites} 只精英`});return;}if(r.stage===4){r.won=true;event(r,'notice',{text:'撤离成功，五区已清除'});}else startStage(r,r.stage+1);return;}
+  if(pad.type==='exit'){
+   if(isFinal(r.stage)||r.stage+1>=STAGE_COUNT){if(!r.ready){event(r,'notice',{to:p.id,text:r.boss?'首领尚未击破':`还需击破 ${Math.max(0,eliteTotal(r.stage)-r.elites)} 只精英以引出首领`});return;}
+    r.won=true;event(r,'notice',{text:'撤离成功，全部战区已清除'});return;}
+   startStage(r,r.stage+1);return;}
   if(pad.type==='main'){r.m.on=!r.m.on;event(r,'notice',{text:`${pad.label}：${r.m.on?'已启用':'已复位'}`});return;}
   if(pad.type==='vent'){r.m.ventUntil=r.time+16;event(r,'notice',{text:'泄压完成，核心暴露 16 秒'});return;}
   if(pad.type==='supply'){if((p.supply??-99)>r.time-22){event(r,'notice',{to:p.id,text:'补给终端正在恢复'});return;}p.supply=r.time;p.kit=Math.min(5,p.kit+1);p.armor=p.defense;p.stock[0]=Math.max(p.stock[0],62);p.stock[1]=Math.max(p.stock[1],18);event(r,'notice',{to:p.id,text:'已补给弹药、护甲和血包'});return;}
@@ -176,7 +240,7 @@ function pick(r,p){for(const [id,d] of Object.entries(r.drops)){if((d.owner&&d.o
 function shove(r,p,dx,dz){const x=p.x+dx,z=p.z+dz;if(fits(r.world,r.m,r.destroyed,x,p.y,z,STANCES[p.stance])){p.x=x;p.z=z;}}
 function melee(r,e,p,n){event(r,'swing',{x:e.x,y:e.y+1,z:e.z,kind:e.kind});if(near(e,p)<2.24&&!cover(r,eye(e),eye(p)).part)damagePlayer(r,p,n);}
 function castSkill(r,e,p){
- const k=e.kind,n=13+r.stage*3,loc={x:p.x,y:p.y,z:p.z},dx=p.x-e.x,dz=p.z-e.z,dd=Math.hypot(dx,dz)||1,clear=!cover(r,eye(e),eye(p)).part;
+ const k=e.kind,n=13+tier(r.stage)*3,loc={x:p.x,y:p.y,z:p.z},dx=p.x-e.x,dz=p.z-e.z,dd=Math.hypot(dx,dz)||1,clear=!cover(r,eye(e),eye(p)).part;
  switch(k){
  case 'charge': case 'eel': if(k==='eel'&&r.m.on){melee(r,e,p,n);break;}e.dash={x:dx/dd,z:dz/dd,end:r.time+.63};break;
  case 'shield': e.open=r.time+1.8;melee(r,e,p,n+5);break;
@@ -202,7 +266,7 @@ function castSkill(r,e,p){
  case 'twin':hazard(r,'link',loc,2.64,e.shadow?.85:.45,.36,n);break;
  case 'demolish':{const b=r.world.parts.filter(b=>b.hp&&partActive(b,r.m,r.destroyed)&&Math.abs(b.y-p.y)<2).sort((a,b)=>near(partPosition(a,r.m),p)-near(partPosition(b,r.m),p))[0];const q=b?{...partPosition(b,r.m),y:p.y}:loc;hazard(r,'demolish',q,3.1,1.95,.48,n+9,{hp:63,block:b?.id});break;}
  case 'latch':{const q=Object.values(r.players).filter(q=>!q.dead&&!q.down&&q.hand>r.time).sort((a,b)=>near(a,e)-near(b,e))[0]??p;hazard(r,'latch',q,2.35,.65,2,0);break;}
- case 'boss':{const phase=e.phase;if(phase===1)hazard(r,'crane',loc,4.5,1,.5,31,{force:1.8});if(phase===2)for(const x of [-13,-6,0,6,13])hazard(r,'sweep',{x,y:4,z:-4},1.7,.65+(x+13)*.10,.36,32,{long:23});if(phase===3)for(const q of Object.values(r.players).filter(q=>!q.dead&&!q.down))hazard(r,'magma',q,3.7,.82,3.3,22);break;}
+ case 'boss':{const phase=e.phase,topo=topoOf(r);if(phase===1)hazard(r,'crane',loc,4.5,1,.5,31,{force:1.8});if(phase===2)for(const x of [-13,-6,0,6,13])hazard(r,'sweep',{x,y:topo.mid,z:-4},1.7,.65+(x+13)*.10,.36,32,{long:23*topo.hz/26});if(phase===3)for(const q of Object.values(r.players).filter(q=>!q.dead&&!q.down))hazard(r,'magma',q,3.7,.82,3.3,22);break;}
  default: if(k==='crawler')melee(r,e,p,n+2);else if(clear)enemyFire(r,e,p,n*.75);
  }
 }
@@ -214,15 +278,15 @@ function stepMob(r,e,dt){
  if(e.dash){if(e.dash.end<r.time){delete e.dash;return;}const x=e.x+e.dash.x*dt*13,z=e.z+e.dash.z*dt*13;
   const b=r.world.parts.find(b=>b.hp&&partActive(b,r.m,r.destroyed)&&Math.abs(e.y+.7-b.y)<1.2&&Math.abs(x-partPosition(b,r.m).x)<b.w*.5+.32&&Math.abs(z-partPosition(b,r.m).z)<b.d*.5+.32);if(b)hurtBlock(r,b,150);
   if(fits(r.world,r.m,r.destroyed,x,e.y,z,1.6)){e.x=x;e.z=z;}else{delete e.dash;e.open=r.time+1.4;}
-  if(near(e,p)<1.5){damagePlayer(r,p,24+r.stage*3);delete e.dash;}return;}
- if(e.cast>0){if(r.time>=e.cast){e.cast=0;castSkill(r,e,p);e.attack=r.time+(k==='boss'?3.3:e.elite?4.4-r.stage*.28:2.2-r.stage*.13)+Math.random()*.55;}return;}
+  if(near(e,p)<1.5){damagePlayer(r,p,24+tier(r.stage)*3);delete e.dash;}return;}
+ if(e.cast>0){if(r.time>=e.cast){e.cast=0;castSkill(r,e,p);const t=tier(r.stage);e.attack=r.time+(k==='boss'?3.3:clamp(e.elite?4.4-t*.28:2.2-t*.13,.85,4.4))+Math.random()*.55;}return;}
  const los=!cover(r,eye(e),eye(p)).part, close=['charge','shield','crawler','eel'].includes(k);
  if(r.time>=e.attack&&(k==='boss'||(same&&dist<(close?(k==='charge'||k==='eel'?8:2.3):18)&&(los||['crane','shock','mines','leap','flank','gravity','lock','demolish'].includes(k))))){e.cast=r.time+(e.elite?.55:.22);return;}
  if(k==='boss'||!same||dist<(close?1.35:los?7:2.5))return;
- const speed=(close?3.4:2.3)+r.stage*.20;
+ const speed=clamp((close?3.4:2.3)+tier(r.stage)*.20,1,5.2);
  for(const a of [0,.82,-.82,1.45,-1.45]){const x=e.x+Math.sin(e.face+a)*speed*dt,z=e.z+Math.cos(e.face+a)*speed*dt;
   if(!fits(r.world,r.m,r.destroyed,x,e.y,z,1.58,.39))continue;
-  if(r.world.stairs.some(s=>s.level+1===floorOf(e.y)&&Math.abs(x-s.x)<s.w/2+.4&&z>s.end&&z<s.start))continue;
+  if(r.world.stairs.some(s=>s.level+1===floorOf(e.y,r.world.topo?.levels??3)&&Math.abs(x-s.x)<s.w/2+.4&&z>s.end&&z<s.start))continue;
   if(Object.values(r.mob).some(q=>q!==e&&Math.abs(e.y-q.y)<1&&Math.hypot(x-q.x,z-q.z)<.65&&Math.hypot(x-q.x,z-q.z)<near(e,q)))continue;
   e.x=x;e.z=z;break;
  }
@@ -340,11 +404,31 @@ function applyHazards(r,active){
   }
  }
 }
+// 机关环境伤害：前 5 关逐点保留原硬编码判定；第 6-30 关按 STAGES[stage].mechanic
+// 与世界中实际的 lava/beam 装饰件（含 whenOn/whenOff 显隐）判定，使新机关真正生效。
+function environmentDamage(r,p,mech){
+ // 地面判定带宽与中层高度都由 topo.floorH 推导（旧场地 floorH=4 时分别等于 .9 与 4），不按 stage 索引写死层数。
+ const {floorH,mid}=topoOf(r);
+ if(r.stage===2){if(!r.m.on&&p.y<floorH*.225&&Math.abs(p.z+11)<5&&Math.abs(Math.abs(p.x)-10)<4.5)damagePlayer(r,p,8);return;}
+ if(r.stage===3){if(Math.abs(p.y-mid)<.8&&Math.abs(p.z+10)<12&&Math.abs(p.x-(r.m.on?9:-9))<1.4&&r.time%3>1.8)damagePlayer(r,p,12);return;}
+ if(mech!=='lava'&&mech!=='beam')return;
+ for(const b of r.world.parts){
+  if(b.solid||b.kind!==mech||!partActive(b,r.m,r.destroyed))continue;
+  const q=partPosition(b,r.m);
+  if(Math.abs(p.y-b.y)>1)continue;
+  if(mech==='beam'&&(r.time%3<=1.8||Math.sign(q.x)!==(r.m.on?1:-1)))continue;
+  if(Math.abs(p.x-q.x)>(mech==='beam'?1.4:b.w*.5)||Math.abs(p.z-q.z)>b.d*.5)continue;
+  damagePlayer(r,p,mech==='beam'?12:8);break;
+ }
+}
 export function tick(r,dt){
  if(r.paused||r.retry||r.won)return;r.time+=dt;r.nades??={};
  const list=Object.values(r.players);if(!list.length)return;
+ const mech=r.mode==='duel'?'none':mechanicOf(r.stage);
  if(r.m.lockUntil<r.time)r.m.lockSide=0;
- if(r.mode!=='duel'&&(r.stage===0||r.stage===2)){if(r.stage!==2||!r.m.on){const a=Math.sin(r.time*.42);r.m.railX=a*11;} }
+ // 导轨：按世界是否含 move:'rail' 部件驱动（等价于旧 stage 0/2），新关卡的导轨件也能真正移动；
+ // 冷却/换向机关启用（m.on）时按 mechanic 停轨，前 5 关行为不变。
+ if(r.mode!=='duel'&&r.railPart){const stopOn=r.stage===2||(r.stage>=5&&mech==='rail');if(!(r.m.on&&stopOn)){const a=Math.sin(r.time*.42);r.m.railX=a*11;}}
  if(r.supplyAt&&r.time>=r.supplyAt){r.supplyAt=r.time+DUEL.supplyEvery;spawnSupplies(r);}
  for(const p of list){p.slow=false;p.silenced=false;if(p.pvpRespawn&&p.pvpRespawn<=r.time){resetPlayer(r,p);p.teleport=(p.teleport??0)+1;event(r,'notice',{to:p.id,text:r.mode==='duel'?`已重生 · ${DUEL.immune} 秒无敌`:'已在本队检查点重生'});}else if(p.down&&p.down<r.time){p.down=0;p.dead=true;}}
  const active=list.filter(p=>!p.dead&&!p.down);if(r.mode!=='duel'&&!active.length&&!list.some(p=>p.pvpRespawn>r.time)){r.retry=true;r.paused=false;event(r,'notice',{text:'小队失去战斗能力，重试检查点'});return;}
@@ -361,7 +445,7 @@ export function tick(r,dt){
   p.stuckFor=(i.x||i.z)&&Math.abs(p.x-ox)+Math.abs(p.z-oz)<.007?(p.stuckFor??0)+dt:0;
   if(p.stance==='stand'&&p.grounded&&(p.safeAt??0)<r.time&&fits(r.world,r.m,r.destroyed,p.x,p.y,p.z,STANCES.stand,.5)){p.safeAt=r.time+.38;p.safe={x:p.x,y:p.y,z:p.z};}
   if(p.y<-.4){Object.assign(p,checkpointPos(r,p),{vy:0,grounded:true,teleport:(p.teleport??0)+1});damagePlayer(r,p,9);}
-  if((p.envAt??0)<r.time){p.envAt=r.time+.65;if(r.stage===2&&!r.m.on&&p.y<.9&&Math.abs(p.z+11)<5&&Math.abs(Math.abs(p.x)-10)<4.5)damagePlayer(r,p,8);if(r.stage===3&&Math.abs(p.y-4)<.8&&Math.abs(p.z+10)<12&&Math.abs(p.x-(r.m.on?9:-9))<1.4&&r.time%3>1.8)damagePlayer(r,p,12);}
+  if((p.envAt??0)<r.time){p.envAt=r.time+.65;environmentDamage(r,p,mech);}
  }
  stepNades(r,dt);stepBullets(r,dt);for(const e of Object.values(r.mob))if(r.mob[e.id])stepMob(r,e,dt);
 }

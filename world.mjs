@@ -1,10 +1,8 @@
-export const STAGES = [
- {name:'红砂货站',sub:'废弃装卸站 / 移动货箱',goal:'扳动控制台改变吊箱位置；用刀切缆绳可开检修闸。',colors:[0x43494b,0x8c5b40,0xe4864d,0xffbe86,0x5b4648],floors:['检修井','货场','栈桥'],console:'扳道控制台',style:'rail',elites:[['撞箱兽','charge','冲锋撞碎木箱'],['铁颚','shield','正面盾，挥击后露出破绽'],['轨蛛','web','织网封路，火力可清除'],['鸣笛傀儡','summon','吹哨召援，受击可打断'],['吊臂监工','crane','标记落点后砸落货箱']]},
- {name:'潮汐泵站',sub:'淹水设施 / 排水绕后',goal:'去上层拉下排水闸，再从下层低管道绕向泵房。',colors:[0x35494b,0x296e72,0x5ccac4,0x9cefe2,0x3b5965],floors:['管廊','泵房','泵控室'],console:'排水控制台',style:'water',elites:[['潜鳗','eel','积水中会突进，排水可限制'],['弧鳍','shock','为下层积水充电'],['背阀蟹','fan','水压扇面，攻击后背阀暴露'],['浮囊母体','mines','放置可射爆的浮雷'],['逆流看守','push','喷流推离掩体，排水后失效']]},
- {name:'熔芯铸造厂',sub:'高热车间 / 冷却与传送',goal:'打开冷却阀，停掉移动铸件并削弱热区和巨像。',colors:[0x50404a,0x774a37,0xf68043,0xffb065,0x69414a],floors:['冷却沟','传送线','控制桥'],console:'应急冷却阀',style:'forge',elites:[['熔钩','hook','可被实心掩体拦住的牵引钩'],['锻翼','leap','跳砸目标位置并震开玩家'],['灰炉','flame','持续热浪逼迫换位'],['铆钉巫','link','给同层精英挂护甲，可打断'],['坩埚巨像','molten','熔渣扩散，冷却后核心易伤']]},
- {name:'折光观测塔',sub:'实验天井 / 镜阵扫光',goal:'旋转塔顶镜阵，让扫光换侧，重新选择过道。',colors:[0x3f4059,0x604c77,0xb692ee,0xead7ff,0x484767],floors:['机房','镜廊','观测台'],console:'镜阵换向器',style:'mirror',elites:[['镜步者','clone','制造诱饵后侧移'],['相位弩手','pierce','相位射击削穿木质薄掩体'],['静默钟','silence','封住冲刺和滑铲的技能区'],['攀塔影','flank','在同一楼层另一侧现身包抄'],['折镜祭司','reflect','短时反射来袭弹幕，等盾落下']]},
- {name:'零点核心',sub:'深层反应堆 / 供电与泄压',goal:'在上层切供电调整挡板，去下层泄压击破核心。',colors:[0x3b4456,0x4e527d,0x78a6ff,0xc7e8ff,0x433f66],floors:['泄压室','环廊','控制台'],console:'挡板供电控制',style:'core',elites:[['重力牧者','gravity','投放可摧毁的引力锚'],['门锁猎手','lock','暂锁一侧楼梯，另一侧常开'],['棱甲双生','twin','两具身体交替受护盾保护'],['裂相工兵','demolish','标记并炸碎掩体，能拆标记'],['零序守卫','latch','使正在操作面板的人短时停手']]}
-];
+import {STAGES,STAGE_COUNT,FINAL_STAGE} from './stages.mjs';
+import {applyTemplate} from './world-templates.mjs';
+import {blueprintOf} from './stage-blueprints.mjs';
+import {buildBlueprint} from './map-structures.mjs';
+export {STAGES,STAGE_COUNT,FINAL_STAGE};
 export const STANCES={stand:1.73,crouch:1.08,prone:.56,slide:.73};
 export const COVER_HEIGHTS=Object.freeze({prone:.80,crouch:1.40,stand:1.85});
 export const COVER_TIERS=Object.freeze(['prone','crouch','stand']);
@@ -21,18 +19,40 @@ export function mapKey(state){return state.mode==='duel'?duelMapId(state.duelMap
 export const TEAMS={blue:{name:'苍蓝队',mark:'◆',color:0x66d9ff},red:{name:'赤红队',mark:'▲',color:0xff785e},monster:{name:'异化体',mark:'✷',color:0xffb868}};
 export const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const SLIDE={time:1.05,length:5,cost:15};
-export const floorOf=y=>clamp(Math.round(y/4),0,2);
+const STEP_SLACK=.20;
+const FLOOR_H=4;
+export const floorOf=(y,levels=3)=>clamp(Math.round(y/4),0,levels-1);
+// 第 1 关与单挑图的拓扑契约：缺省值逐项等于旧 3 层 48×52 场地常量。
+const hallTopo=()=>({key:'hall',site:'indoor',shape:'rect',levels:3,floorH:FLOOR_H,hx:24,hz:26,floors:[0,4,8],spawn:{x:0,y:0,z:22},exit:{x:0,y:8,z:-22},boss:{x:0,y:4,z:-19}});
 export function aim(yaw,pitch){const c=Math.cos(pitch);return {x:-Math.sin(yaw)*c,y:Math.sin(pitch),z:-Math.cos(yaw)*c};}
+// 骨架布局表：楼板洞/楼梯走向随 sx、z0、z1 联动（slab、support、rayWorld 都读 stairs，无需另改），
+// px/pz 决定立柱网格，flip/dz 决定通用掩体与钢盾车的镜像与纵向偏移。
+// 布局 0 与旧骨架逐字段一致；仅第 1 关沿用，保证既有几何与测试语义不变。
+const LAYOUTS=Object.freeze([
+ {sx:18,z0:13,z1:-2,px:14,pz:[-20,-7,6,19],flip:1,dz:0},
+ {sx:19,z0:15,z1:-1,px:12,pz:[-21,-9,4,17],flip:-1,dz:2},
+ {sx:20,z0:11,z1:-4,px:15,pz:[-18,-5,8,21],flip:1,dz:-2},
+ {sx:19,z0:16,z1:0,px:13,pz:[-22,-11,2,15],flip:-1,dz:3},
+ {sx:18,z0:9,z1:-6,px:16,pz:[-19,-6,7,20],flip:1,dz:-3},
+ {sx:20,z0:10,z1:-5,px:12,pz:[-17,-4,9,22],flip:-1,dz:1}
+]);
 export function makeWorld(index){
+ if(index!==0)return makeBlueprintWorld(index);
  const cfg=STAGES[index], parts=[],stairs=[],items=[],pads=[],exits=[],patrols=[];
- const H=COVER_HEIGHTS;
+ // 5 套新布局轮换（周期 5 与 index%2 的奇偶周期互质），避免同奇偶关卡反复拿到同一套骨架。
+ const layout=index<2?0:1+(index-2)%5, L=LAYOUTS[layout];
+ const sx=layout===0?18+(index%2):L.sx, mx=x=>L.flip*x, mz=z=>z+L.dz;
+ const H=COVER_HEIGHTS, legacy=index<5, final=!!cfg?.final||index===FINAL_STAGE;
  const put=(id,x,y,z,w,h,d,kind,opts={})=>{const b={id,x,y,z,w,h,d,kind,solid:true,...opts};parts.push(b);return b;};
  const add=(x,y,z,w,h,d,k,opts)=>put(`b${parts.length}`,x,y,z,w,h,d,k,opts);
+ const p=(id,x,f,z,label,type)=>pads.push({id,x,y:f*4,z,label,type});
+ // 模板上下文：与骨架使用同一套 add/put/p，id 由 parts.length 统一生成，不会与骨架冲突。
+ const ctx={index,cfg,variant:cfg?.variant??0,H,add,put,p,parts,pads,stairs,items};
  for(const side of [-1,1])for(let level=0;level<2;level++){
-  const x=side*(18+(index%2));const start=level===0?13:-2;const end=start-10;
+  const x=side*sx;const start=level===0?L.z0:L.z1;const end=start-10;
   stairs.push({id:`st${level}${side}`,x,start,end,w:3.2,y:level*4,side,level});
  }
- if(index===4)stairs.push({id:'ventstair',x:12,start:-8,end:-18,w:3.2,y:0,side:0,level:0});
+ if(legacy&&index===4)stairs.push({id:'ventstair',x:12,start:-8,end:-18,w:3.2,y:0,side:0,level:0});
  function slab(level){const holes=stairs.filter(s=>s.level+1===level).map(s=>[s.x-1.8,s.x+1.8,s.end-.55,s.start+.45]);
   const xs=[-24,24,...holes.flatMap(h=>h.slice(0,2))].sort((a,b)=>a-b),zs=[-26,26,...holes.flatMap(h=>h.slice(2))].sort((a,b)=>a-b);
   for(let i=0;i<xs.length-1;i++)for(let j=0;j<zs.length-1;j++){
@@ -41,12 +61,14 @@ export function makeWorld(index){
   }
  }
  for(let f=0;f<3;f++)slab(f);
+ // 楼梯防闪缩：级距 .625，step/rail 深度严格等于级距，相邻级只贴合不重叠；
+ // 护栏外侧面比踏板侧面外移 .04，避免两者大面积严格共面造成 z-fighting（内侧边缘位置不变，碰撞语义不变）。
  for(const s of stairs){for(let j=0;j<16;j++){
-  const z=s.start-(j+.5)*.625,h=(j+1)*.25;add(s.x,s.y+h/2,z,s.w,h,.637,'step',{solid:false});
-  const railH=h+1.05;add(s.x-s.w/2+.12,s.y+railH/2,z,.24,railH,.66,'rail');add(s.x+s.w/2-.12,s.y+railH/2,z,.24,railH,.66,'rail');
+  const z=s.start-(j+.5)*.625,h=(j+1)*.25;add(s.x,s.y+h/2,z,s.w,h,.625,'step',{solid:false});
+  const railH=h+1.05;add(s.x-s.w/2+.10,s.y+railH/2,z,.28,railH,.625,'rail');add(s.x+s.w/2-.10,s.y+railH/2,z,.28,railH,.625,'rail');
  }
   // 顶部踏板：楼梯最高一级到楼板洞边界之间补一块同高板面，填平视觉缝隙（不参与碰撞，通行仍由 support 的连续斜坡判定）
-  const topEdge=s.start-15.5*.625-.637/2, holeEnd=s.end-.55, gapZ=(topEdge+holeEnd)/2, gapD=topEdge-holeEnd+.02;
+  const topEdge=s.start-15.5*.625-.625/2, holeEnd=s.end-.55, gapZ=(topEdge+holeEnd)/2, gapD=topEdge-holeEnd+.02;
   add(s.x,s.y+4-.19,gapZ,s.w,.38,gapD,'deck',{solid:false});
   add(s.x-1.8,s.y+4.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});add(s.x+1.8,s.y+4.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});
  }
@@ -58,7 +80,7 @@ export function makeWorld(index){
  }
  for(let f=0;f<3;f++){
   const y=f*4;
-  for(const x of [-14,14])for(const z of [-20,-7,6,19]){
+  for(const x of [-L.px,L.px])for(const z of L.pz){
    add(x,y+1.7,z,1.03,3.4,1.03,'pillar');add(x,y+.2,z,1.45,.4,1.45,'trim',{solid:false});
    add(x,y+2.76,z+(z<0?.56:-.56),.62,.16,.14,'light',{solid:false});
   }
@@ -66,15 +88,17 @@ export function makeWorld(index){
    add(index%2===0?-10:10,y+.012,z,.38,.024,2.4,'mark',{solid:false});
    add(index%2===0?10:-10,y+.012,z,.38,.024,2.4,'mark',{solid:false});
   }
-  add(-2,y+H.prone/2,14,4.1,H.prone,.73,'sand',{tier:'prone'});add(8,y+H.prone/2,5,2.8,H.prone,.72,'sand',{tier:'prone'});
-  add(-8,y+H.stand/2,-4,1.2,H.stand,4.4,'steel',{tier:'stand'});add(6,y+H.stand/2,-11,3.6,H.stand,.87,'steel',{tier:'stand'});
-  add(-3,y+H.crouch/2,-17,3.4,H.crouch,1.2,'crate',{hp:110,tier:'crouch'});add(4,y+H.crouch/2,18,2.2,H.crouch,1.2,'crate',{hp:95,tier:'crouch'});
-  add(index===4?16:12,y+H.crouch/2,-19,2.1,H.crouch,2,'crate',{hp:95,tier:'crouch'});add(-12,y+H.prone/2,9,1.6,H.prone,1.2,'crate',{hp:90,tier:'prone'});
-  add(8,y+.6,-23,3,.16,.11,'trim',{solid:false});add(8,y+.3,-23,3,.09,.11,'trim',{solid:false});
-  const key=`cart${f}`;put(key,-5,y+H.crouch/2,-1,2.25,H.crouch,.64,'cart',{move:'cart',baseX:-5,tier:'crouch'});
-  add((index-2)*2,y+.16,2,2.35,.32,2.3,'step');add((index-2)*2,y+.32,0,2.35,.64,1.8,'step');
+  add(mx(-2),y+H.prone/2,mz(14),4.1,H.prone,.73,'sand',{tier:'prone'});add(mx(8),y+H.prone/2,mz(5),2.8,H.prone,.72,'sand',{tier:'prone'});
+  add(mx(-8),y+H.stand/2,mz(-4),1.2,H.stand,4.4,'steel',{tier:'stand'});add(mx(6),y+H.stand/2,mz(-11),3.6,H.stand,.87,'steel',{tier:'stand'});
+  add(mx(-3),y+H.crouch/2,mz(-17),3.4,H.crouch,1.2,'crate',{hp:110,tier:'crouch'});add(mx(4),y+H.crouch/2,mz(18),2.2,H.crouch,1.2,'crate',{hp:95,tier:'crouch'});
+  add(mx(index===4?16:12),y+H.crouch/2,mz(-19),2.1,H.crouch,2,'crate',{hp:95,tier:'crouch'});add(mx(-12),y+H.prone/2,mz(9),1.6,H.prone,1.2,'crate',{hp:90,tier:'prone'});
+  add(mx(8),y+.6,mz(-23),3,.16,.11,'trim',{solid:false});add(mx(8),y+.3,mz(-23),3,.09,.11,'trim',{solid:false});
+  const key=`cart${f}`,cartX=mx(-5);put(key,cartX,y+H.crouch/2,mz(-1),2.25,H.crouch,.64,'cart',{move:'cart',baseX:cartX,tier:'crouch'});
+  const stepX=clamp((index-2)*2,-12,12)*L.flip;
+  add(stepX,y+.16,2,2.35,.32,2.3,'step');add(stepX,y+.32,0,2.35,.64,1.8,'step');
  }
- if(index===0){
+ // 前 5 关专属几何逐字段保留；第 6-30 关由模板追加专属几何（公共骨架已在上方生成完毕）。
+ if(legacy){if(index===0){
   for(const [x,z] of [[-11,-10],[13,-13],[-10,17],[14,12]]){add(x,H.prone/2,z,3.2,H.prone,2.35,'crate',{hp:140,tier:'prone'});add(x,H.prone+(H.stand-H.prone)/2,z,2.4,H.stand-H.prone,1.6,'crate',{hp:95,tier:'stand',base:0});}
   for(const x of [-6,6])add(x,4.03,7,.12,.04,22,'rail',{solid:false});
   put('service-shutter',0,1.91,8,4.4,2.26,.48,'steel',{active:'cable'});put('service-cable',2.06,1.01,8.36,.16,1.65,.16,'light',{hp:35,cable:true});add(-2.46,1.52,8,.54,3.04,.61,'pillar');add(2.46,1.52,8,.54,3.04,.61,'pillar');
@@ -93,12 +117,12 @@ export function makeWorld(index){
   for(const x of [-10,10]){add(x,H.stand/2,4,2.8,H.stand,2.9,'pipe',{tier:'stand'});add(x,8+H.stand/2,-10,2.1,H.stand,2.1,'steel',{tier:'stand'});}
   for(const x of [-5,5]){add(x,5.64,-19,2.35,3.28,2.35,'pillar');add(x,6.78,-19,2.51,.17,2.48,'light',{solid:false});}
   for(const x of [-4,4])add(x,4+H.prone/2,10,1.9,H.prone,2.2,'steel',{tier:'prone'});
- }
- const p=(id,x,f,z,label,type)=>pads.push({id,x,y:f*4,z,label,type});
- p('main',index===0?6:9,2,9,cfg.console,'main');p('exit',0,2,-22,index===4?'离开核心':'开启下一关','exit');
+ }}else applyTemplate(cfg,ctx);
+ p('main',index===0?6:9,2,9,cfg.console,'main');p('exit',0,2,-22,legacy&&index===4?'离开核心':final?'完成撤离':'开启下一关','exit');
  p('supply',-7,0,19,'补给终端','supply');
- if(index===4)p('vent',8,0,-18,'核心泄压阀','vent');
- if(index===1){
+ if(index===4||final)p('vent',8,0,-18,final&&!legacy?'终核泄压阀':'核心泄压阀','vent');
+ // 专属机关：前 5 关保留原分支，第 6-30 关由上方模板一次性生成（含闸门/导轨件/扫光/熔渣）。
+ if(legacy){if(index===1){
   for(const x of [-2.1,2.1])add(x,H.crouch/2,-9,.5,H.crouch,8.8,'steel',{tier:'crouch'});
   add(0,1.08,-9,4.6,.85,8.8,'pipe');put('watergate',0,H.prone/2,-4.75,3.7,H.prone,.5,'steel',{active:'whenOff',tier:'prone'});
   for(const x of [-11,11])add(x,.031,-9,10,.055,13,'water',{solid:false,active:'whenOff'});
@@ -110,13 +134,73 @@ export function makeWorld(index){
  }
  if(index===2)for(const x of [-10,10])add(x,.035,-11,9,.066,10,'lava',{solid:false,active:'whenOff'});
  if(index===3){for(const x of [-9,9])add(x,4.034,-10,4,.064,24,'beam',{solid:false});for(const x of [-4,4])add(x,4+H.stand/2,-15,.18,H.stand,4.6,'mirror',{tier:'stand'});}
- if(index===4){for(const [side,x] of [[-1,-8],[1,8]])put(`corewall${side}`,x,4+H.stand/2,-14,4,H.stand,.72,'steel',{active:side===-1?'whenOff':'whenOn',tier:'stand'});for(const s of stairs.filter(s=>s.level===0))put(`lock${s.side}`,s.x,.46,13.5,3.28,.92,.26,'steel',{active:s.side===-1?'lockLeft':'lockRight'});}
+ if(index===4){for(const [side,x] of [[-1,-8],[1,8]])put(`corewall${side}`,x,4+H.stand/2,-14,4,H.stand,.72,'steel',{active:side===-1?'whenOff':'whenOn',tier:'stand'});for(const s of stairs.filter(s=>s.level===0))put(`lock${s.side}`,s.x,.46,s.start+.5,3.28,.92,.26,'steel',{active:s.side===-1?'lockLeft':'lockRight'});}
+ }
  for(let i=0;i<pads.length;i++){const v=pads[i]; add(v.x,v.y+.48,v.z,.9,.96,.68,'panel');add(v.x,v.y+1,v.z,.78,.13,.57,'light',{solid:false});}
  const mid=[[-10,0,-4],[9,1,7],[-7,1,-17],[10,2,-10],[0,2,-17]];
- const pattern=[mid,[[-10,0,-12],[10,0,-10],[-4,1,2],[10,2,-6],[0,2,-17]],[[-10,0,-15],[8,0,-12],[-8,1,-18],[5,1,-16],[0,2,-15]],[[-10,0,-5],[9,1,-19],[9,2,1],[-7,2,-7],[0,2,-17]],[[-9,0,-13],[10,0,-4],[-6,1,4],[8,1,0],[0,2,-16]]][index];
+ const pattern=[mid,[[-10,0,-12],[10,0,-10],[-4,1,2],[10,2,-6],[0,2,-17]],[[-10,0,-15],[8,0,-12],[-8,1,-18],[5,1,-16],[0,2,-15]],[[-10,0,-5],[9,1,-19],[9,2,1],[-7,2,-7],[0,2,-17]],[[-9,0,-13],[10,0,-4],[-6,1,4],[8,1,0],[0,2,-16]]][index%5];
  for(let i=0;i<5;i++){const [x,f,z]=pattern[i];patrols.push({x,y:4*f,z,n:i});}
  for(const [x,f,z] of [[1,0,21],[-5,0,20],[11,1,16],[-11,1,-16],[7,2,16],[-6,2,-13]])items.push({x,y:f*4,z});
- const spawn={x:0,y:0,z:22};exits.push({x:0,y:8,z:-22});return {index,cfg,parts,stairs,pads,items,patrols,spawn,exits,...collisionIndex(parts)};
+ const spawn={x:0,y:0,z:22};exits.push({x:0,y:8,z:-22});return {index,cfg,parts,stairs,pads,items,patrols,spawn,exits,topo:hallTopo(),...collisionIndex(parts)};
+}
+// 第 2-30 关：结构全部由蓝图 + map-structures 生成；add/put 统一做越层/越界裁剪，
+// 楼梯踏板/护栏与终端装饰盒沿用旧关卡的几何约定，由本模块补齐。
+function makeBlueprintWorld(index){
+ const cfg=STAGES[index],bp=blueprintOf(index)??{},parts=[],stairs=[],items=[],pads=[],exits=[],patrols=[];
+ const H=COVER_HEIGHTS,levels=clamp(Math.round(bp.levels??1),1,4),hx=Number.isFinite(bp.hx)?bp.hx:24,hz=Number.isFinite(bp.hz)?bp.hz:26;
+ const floors=Array.from({length:levels},(_,f)=>f*FLOOR_H);
+ const xz=v=>Array.isArray(v)?[v[0],v[1]]:(v&&typeof v==='object'?[v.x,v.z]:[0,0]);
+ const [spx,spz]=xz(bp.spawn),[exx,exz]=xz(bp.exit);
+ const exitF=clamp(Math.round(Array.isArray(bp.exit)?(bp.exit[2]??0):(bp.exit?.f??bp.exit?.level??0)),0,levels-1);
+ const topo={key:bp.key??`stage-${index}`,site:bp.site??'outdoor',shape:bp.shape??'rect',levels,floorH:FLOOR_H,hx,hz,floors,
+  spawn:{x:spx,y:0,z:spz},exit:{x:exx,y:exitF*FLOOR_H,z:exz},
+  boss:{x:0,y:Math.min(1,levels-1)*FLOOR_H,z:clamp(-19*hz/26,-(hz-2),hz-2)}};
+ const put=(id,x,y,z,w,h,d,kind,opts={})=>{
+  if(Math.floor((y+.01)/FLOOR_H)>=topo.levels||Math.abs(x)+w/2>hx-.5||Math.abs(z)+d/2>hz-.5)return null;
+  const b={id,x,y,z,w,h,d,kind,solid:true,...opts};parts.push(b);return b;
+ };
+ const add=(x,y,z,w,h,d,k,opts)=>put(`b${parts.length}`,x,y,z,w,h,d,k,opts);
+ const p=(id,x,f,z,label,type)=>pads.push({id,x,y:f*FLOOR_H,z,label,type});
+ const ctx={index,cfg,variant:cfg?.variant??0,H,add,put,p,parts,pads,stairs,items,topo};
+ buildBlueprint(bp,ctx);
+ // 楼梯防闪缩：沿用旧关卡级距 .625、级深 .625、护栏外移 .04 的约定；裁剪后不合范围的部件直接丢弃。
+ for(const s of stairs){for(let j=0;j<16;j++){
+  const z=s.start-(j+.5)*.625,h=(j+1)*.25;add(s.x,s.y+h/2,z,s.w,h,.625,'step',{solid:false});
+  const railH=h+1.05;add(s.x-s.w/2+.10,s.y+railH/2,z,.28,railH,.625,'rail');add(s.x+s.w/2-.10,s.y+railH/2,z,.28,railH,.625,'rail');
+ }
+  // 顶部踏板与 trim：最高一级到楼板洞边界之间补板，通行仍由 support 的连续斜坡判定。
+  const topEdge=s.start-15.5*.625-.625/2, holeEnd=s.end-.55, gapZ=(topEdge+holeEnd)/2, gapD=topEdge-holeEnd+.02;
+  add(s.x,s.y+FLOOR_H-.19,gapZ,s.w,.38,gapD,'deck',{solid:false});
+  add(s.x-1.8,s.y+FLOOR_H+.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});add(s.x+1.8,s.y+FLOOR_H+.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});
+ }
+ for(const v of pads){add(v.x,v.y+.48,v.z,.9,.96,.68,'panel');add(v.x,v.y+1,v.z,.78,.13,.57,'light',{solid:false});}
+ // 巡逻/拾取点：按场地比例缩放并收进边界，楼层 clamp 到有效层；用实心部件包围盒与楼板顶面排除卡点。
+ const sx=hx/24,sz=hz/26,lx=Math.max(2,hx-2),lz=Math.max(2,hz-2),used=[];
+ const free=(x,y,z,r=.7)=>{for(const b of parts){if(!b.solid)continue;
+  if(y+STANCES.stand<=b.y-b.h*.5+.025||y>=b.y+b.h*.5-.039)continue;
+  if(Math.abs(x-b.x)<b.w*.5+r&&Math.abs(z-b.z)<b.d*.5+r)return false;}return true;};
+ const deck=(f,x,z)=>parts.some(b=>b.solid&&!b.move&&Math.abs(b.y+b.h*.5-f*FLOOR_H)<.05&&Math.abs(x-b.x)<=b.w*.5-.1&&Math.abs(z-b.z)<=b.d*.5-.1);
+ const offsets=[[0,0],[2,0],[-2,0],[0,2],[0,-2],[3,3],[-3,3],[3,-3],[-3,-3],[5,0],[-5,0],[0,5],[0,-5],[6,6],[-6,6],[6,-6],[-6,-6]];
+ for(let k=-6;k<=6;k++)for(let j=-6;j<=6;j++)offsets.push([k*2,j*2]);
+ const spot=(x,f,z)=>{
+  const ff=clamp(f,0,levels-1),y=ff*FLOOR_H,bx=clamp(x*sx,-lx,lx),bz=clamp(z*sz,-lz,lz);
+  for(const [dx,dz] of offsets){
+   const cx=clamp(bx+dx*sx,-lx,lx),cz=clamp(bz+dz*sz,-lz,lz);
+   if(used.some(q=>Math.hypot(q.x-cx,q.y-y,q.z-cz)<2))continue;
+   if(!deck(ff,cx,cz)||!free(cx,y,cz))continue;
+   const q={x:cx,y,z:cz};used.push(q);return q;
+  }
+  const q={x:bx,y,z:bz};used.push(q);return q;
+ };
+ const pattern=[[[-10,0,-4],[9,1,7],[-7,1,-17],[10,2,-10],[0,2,-17]],
+  [[-10,0,-12],[10,0,-10],[-4,1,2],[10,2,-6],[0,2,-17]],
+  [[-10,0,-15],[8,0,-12],[-8,1,-18],[5,1,-16],[0,2,-15]],
+  [[-10,0,-5],[9,1,-19],[9,2,1],[-7,2,-7],[0,2,-17]],
+  [[-9,0,-13],[10,0,-4],[-6,1,4],[8,1,0],[0,2,-16]]][index%5];
+ for(let i=0;i<5;i++){const [x,f,z]=pattern[i];patrols.push({...spot(x,f,z),n:i});}
+ for(const [x,f,z] of [[1,0,21],[-5,0,20],[11,1,16],[-11,1,-16],[7,2,16],[-6,2,-13]])items.push(spot(x,f,z));
+ const spawn={...topo.spawn};exits.push({...topo.exit});
+ return {index,cfg,parts,stairs,pads,items,patrols,spawn,exits,topo,...collisionIndex(parts)};
 }
 const DUEL_ROWS=[
 '########################',
@@ -179,7 +263,7 @@ function makeSandWorld(){
  for(const z of [-16,-8,8,16])add(0,.012,z,.72,.024,3.2,'mark',{solid:false});
  for(const [x,z] of [[-11,-5.2],[11,-5.2],[-11,5.2],[11,5.2]])add(x,3.56,z,.34,.24,.34,'light',{solid:false});
  for(const z of [-20,-10,10,20])for(const x of [-17,17])add(x,.012,z,1.9,.024,.3,'trim',{solid:false});
- return {index:-1,duel:true,cfg:DUEL_MAP,parts,stairs,pads,items,patrols,spawn:{x:0,y:0,z:22},exits,...collisionIndex(parts)};
+ return {index:-1,duel:true,cfg:DUEL_MAP,parts,stairs,pads,items,patrols,spawn:{x:0,y:0,z:22},exits,topo:hallTopo(),...collisionIndex(parts)};
 }
 function makeRelayWorld(){
  const parts=[],stairs=[],items=[],pads=[],exits=[],patrols=[],H=COVER_HEIGHTS;
@@ -199,7 +283,7 @@ function makeRelayWorld(){
  }
  room(0,0,7.12,5.6,H.prone,'steel','corePlinth','prone');
  add(0,H.prone+1.48/2,0,5.45,1.48,4.2,'panel','coreBlock');
- return {index:-1,duel:true,cfg:DUEL_MAPS.relay,parts,stairs,pads,items,patrols,spawn:{x:0,y:0,z:22},exits,...collisionIndex(parts)};
+ return {index:-1,duel:true,cfg:DUEL_MAPS.relay,parts,stairs,pads,items,patrols,spawn:{x:0,y:0,z:22},exits,topo:hallTopo(),...collisionIndex(parts)};
 }
 export function partPosition(b,m){
  if(b.move==='rail')return {x:m.railX??-8,z:m.on?b.z2:b.z};
@@ -226,7 +310,8 @@ export function rayWorld(world,m,destroyed,o,d,max=Infinity,skip=null){let best=
  return {t:best,part};
 }
 export function fits(world,m,destroyed,x,y,z,height,r=.32){
- if(Math.abs(x)>23.7||Math.abs(z)>25.7)return false;
+ const hx=world.topo?.hx??24,hz=world.topo?.hz??26;
+ if(Math.abs(x)>hx-.3||Math.abs(z)>hz-.3)return false;
  for(const group of [world.grid.get(cell(x,z))??[],world.moving])for(const b of group){if(!partActive(b,m,destroyed))continue;const p=partPosition(b,m);if(y+height<=b.y-b.h*.5+.025||y>=b.y+b.h*.5-.039)continue;
   if(Math.abs(x-p.x)<b.w*.5+r&&Math.abs(z-p.z)<b.d*.5+r)return false;}
  return true;
@@ -295,7 +380,7 @@ export function locomotion(p,i,dt,world,m,destroyed){
  const land=y=>{const st=posture(p.x,y,p.z,desired);if(!st)return false;p.y=y;p.stance=st;p.vy=0;p.grounded=true;return true;};
  if(p.grounded&&p.y-g<.35&&land(g))return;
  p.grounded=false;p.vy=Math.max(-18,p.vy-JUMP.gravity*dt);
- const next=p.y+p.vy*dt, below=support(world,m,destroyed,p.x,p.z,p.y+.001);
+ const next=p.y+p.vy*dt, below=support(world,m,destroyed,p.x,p.z,p.y+STEP_SLACK);
  if(p.vy<=0&&next<=below){if(land(below))return;}
  if(can(p.x,next,p.z,desired)){p.y=next;}else if(p.vy>0){p.vy=0;if(jumped)p.grounded=true;}else if(p.y-below<.4){land(below);}
 }

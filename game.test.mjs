@@ -9,9 +9,21 @@ import {BoxGeometry,Group,Mesh,MeshStandardMaterial,Vector3} from 'three';
 import {applyWeaponStyle,bindDeltaRig,bindKayKitRig,builtCharacter,characterLod,characterVisual,firstPersonHands,primeCharacterAssets,resolveCharacterStyle,weaponStyle} from './characters.mjs';
 import {createHumanoidRig,EQUIPMENT_MOTION,sampleCharacterMotion,VIEW_EQUIPMENT_MOTION} from './character-motion.mjs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {STAGES,STANCES,COVER_HEIGHTS,COVER_TIERS,JUMP,DUEL_MAPS,duelMapId,mapKey,makeWorld,makeDuelWorld,locomotion,fits,rayWorld,partActive,WEAPONS,NADES,BUBBLE,aim,predictThrow,support} from './world.mjs';
+import {STAGES,STAGE_COUNT,FINAL_STAGE,STANCES,COVER_HEIGHTS,COVER_TIERS,JUMP,DUEL_MAPS,duelMapId,mapKey,makeWorld,makeDuelWorld,locomotion,fits,rayWorld,partActive,WEAPONS,NADES,BUBBLE,aim,predictThrow,support} from './world.mjs';
+import {WORLD_TEMPLATES} from './world-templates.mjs';
+import {BLUEPRINTS,BLUEPRINT_COUNT,blueprintOf,validateBlueprints} from './stage-blueprints.mjs';
 import {makeRoom,addPlayer,command,tick,startStage,snapshot,DUEL} from './game.mjs';
 import {createGameServer} from './server.mjs';
+import {frontierActorWeapons,frontierGunModel,frontierWeaponRoles} from './frontier-weapons.mjs';
+import {frontierPickup,frontierNadeModel,frontierNadeWorld,frontierDanger,FRONTIER_NADE_COLORS} from './frontier-props.mjs';
+import * as frontierFx from './frontier-fx.mjs';
+import {frontierMaterials} from './frontier-scene.mjs';
+import {FRONTIER_ICONS,FRONTIER_ICON_KEYS,FRONTIER_ICON_PREFIX,installFrontierIcons,frontierIcon} from './frontier-icons.mjs';
+const ELITE_KINDS=Object.freeze(['charge','shield','web','summon','crane','eel','shock','fan','mines','push','hook','leap','flame','link','molten','clone','pierce','silence','flank','reflect','gravity','lock','twin','demolish','latch']);
+const MOB_KINDS=new Set(['grunt','crawler','boss','cloneDecoy',...ELITE_KINDS]);
+const PART_KINDS=new Set(['wall','foundation','deck','pillar','steel','cart','crate','sand','rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror']);
+const ZONES=new Set(['hall','forge','underground','outdoor']),MATS=new Set(['concrete','metal','water','sand']),MECHANICS=new Set(['rail','water','lava','beam','core','none']);
+const NEW_MODULES=Object.freeze(['stages.mjs','world-templates.mjs','stage-data-a.mjs','stage-data-b.mjs','stage-data-c.mjs','maps-sci-fi.mjs','maps-industrial.mjs','maps-varied.mjs','stage-blueprints.mjs','blueprints-a.mjs','blueprints-b.mjs','blueprints-c.mjs','map-structures.mjs']);
 const step=1/60;
 const run=(r,s)=>{for(let i=0;i<Math.round(s*60);i++)tick(r,step);};
 const act=(r,p,a,v)=>command(r,p,{t:'act',a,v});
@@ -57,8 +69,12 @@ test('每套风格覆盖全部关卡怪物：首领、爬行者、诱饵与 25 �
   const [operative,elite,delta]=await Promise.all(['kaykit-operative.glb','kaykit-elite.glb','delta-operator.glb'].map(parse));
   const {clone}=await import('three/addons/utils/SkeletonUtils.js');
   primeCharacterAssets({operative,elite,delta,clone});
-  const kinds=['grunt','crawler','boss','cloneDecoy',...STAGES.flatMap(s=>s.elites.map(e=>e[1]))];
-  assert.equal(kinds.length,29);
+  const eliteKinds=[...new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1])))];
+  const kinds=['grunt','crawler','boss','cloneDecoy',...eliteKinds];
+  assert.equal(eliteKinds.length,25,'30 关精英去重后仍是 25 种技能');
+  assert.equal(kinds.length,29,'4 种基础怪物 + 25 种精英');
+  assert.deepEqual(new Set(eliteKinds),new Set(ELITE_KINDS),'精英 kind 必须落在合法集合');
+  assert.ok(kinds.every(k=>MOB_KINDS.has(k)),`非法 kind: ${kinds.filter(k=>!MOB_KINDS.has(k))}`);
   for(const style of ['voxel','imported','frontier','delta'])for(const kind of kinds){
    const e={kind,elite:!['grunt','crawler','boss','cloneDecoy'].includes(kind)},v=characterVisual(style,e,0);
    assert.ok(v?.rig,`${style}/${kind} 缺少角色`);
@@ -133,16 +149,33 @@ test('三角洲干员蒙皮骨架接入共享动作层，握持与挂点坐标�
  }finally{if(image===undefined)delete globalThis.createImageBitmap;else globalThis.createImageBitmap=image;if(self===undefined)delete globalThis.self;else globalThis.self=self;}
 });
 
-test('五关五层次递进、25 个不同精英技能，且每层楼梯上下可通过',()=>{
- assert.equal(STAGES.length,5);assert.equal(new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1]))).size,25);
- for(let i=0;i<5;i++){const w=makeWorld(i);assert.equal(w.patrols.length,5);
+test('三十关递进、25 个不同精英技能，且每层楼梯上下可通过',()=>{
+ assert.equal(STAGES.length,30);assert.equal(STAGE_COUNT,30);assert.equal(FINAL_STAGE,29);
+ assert.equal(new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1]))).size,25);
+ for(let i=0;i<STAGES.length;i++){const w=makeWorld(i);assert.equal(w.patrols.length,5);
+  if(!w.stairs.length)continue; // 单层蓝图关卡没有楼梯组，跳过上下行检查
   for(const s of w.stairs){const p={x:s.x,y:s.y,z:s.start+.9,yaw:0};for(let j=0;j<180;j++)locomotion(p,{z:1},step,w,{on:false},{});assert.ok(p.y>=s.y+3.95,`${i}/${s.id} 上行 ${JSON.stringify(p)}`);
    Object.assign(p,{x:s.x,y:s.y+4,z:s.end-.78,yaw:0,grounded:true,stance:'stand'});for(let j=0;j<180;j++)locomotion(p,{z:-1},step,w,{on:false},{});assert.ok(Math.abs(p.y-s.y)<.08,`${i}/${s.id} 下行 ${JSON.stringify(p)}`);}
  }
 });
+test('楼梯上加速移动并连续跳跃不会穿透楼梯坠落到下层',()=>{
+ for(let i=0;i<STAGES.length;i++){
+  const w=makeWorld(i),m={on:false};
+  for(const s of w.stairs)for(const [every,phase] of [[10,0],[14,3],[21,5],[33,8]]){
+   const p={x:s.x,y:s.y,z:s.start+.9,yaw:0};
+   for(let j=0;j<280;j++){
+    locomotion(p,{z:1,sprint:true,jump:(j%every===phase)},step,w,m,{});
+    const expected=s.y+Math.max(0,Math.min(1,(s.start-p.z)/10))*4;
+    if(p.z>s.end-.3&&p.z<s.start+.2)assert.ok(p.y>=expected-.05,`${i}/${s.id} 第 ${j} 帧穿透楼梯 y=${p.y} expected=${expected} z=${p.z}`);
+    if(p.z<s.end-.8)break;
+   }
+  }
+ }
+});
 test('楼梯两侧护栏阻挡侧滑坠落与钻入梯井',()=>{
- for(let i=0;i<5;i++){
+ for(let i=0;i<STAGES.length;i++){
   const w=makeWorld(i),m={on:false},d={};
+  if(!w.stairs.length)continue; // 无楼梯组的关卡无需护栏检查
   for(const s of w.stairs){
    const z=(s.start+s.end)/2,edge=s.w/2-.3;
    assert.equal(fits(w,m,d,s.x,s.y+2,z,1.73),true,`${i}/${s.id} 梯面中线应可站立`);
@@ -153,13 +186,128 @@ test('楼梯两侧护栏阻挡侧滑坠落与钻入梯井',()=>{
   }
  }
 });
+test('楼梯护栏与踏板无共面重叠，级深等于级距（防 z-fighting 闪缩）',()=>{
+ for(let i=0;i<STAGES.length;i++){
+  const w=makeWorld(i),st=w.parts.filter(b=>b.kind==='step'&&b.w===3.2),rl=w.parts.filter(b=>b.kind==='rail'&&b.w===.28);
+  assert.equal(st.length,w.stairs.length*16,`第 ${i+1} 关每组楼梯应生成 16 级踏板`);
+  assert.equal(rl.length,st.length*2,`第 ${i+1} 关每级踏板应配 2 个护栏`);
+  assert.ok([...st,...rl].every(b=>Math.abs(b.d-.625)<1e-9),`第 ${i+1} 关级深应严格等于级距，避免相邻级重叠`);
+  for(const s of st)for(const r of rl){
+   if(Math.abs(r.z-s.z)>=.625||Math.abs(Math.abs(r.x-s.x)-1.5)>.01)continue;
+   assert.ok(Math.abs(Math.abs(r.x-s.x)+r.w/2-s.w/2)>.01,`第 ${i+1} 关 ${r.id} 外侧面与 ${s.id} 侧面共面`);
+  }
+ }
+});
+test('29 关蓝图宏观结构差异：key、层数、场地类型与尺寸各异，室内关卡不嵌小房子',()=>{
+ const partSig=b=>[b.kind,b.x,b.y,b.z,b.w,b.h,b.d].join('|');
+ const worlds=STAGES.map((_,i)=>makeWorld(i)),sets=worlds.map(w=>new Set(w.parts.map(partSig)));
+ assert.equal(worlds[0].topo.key,'hall','第 1 关仍为 legacy 大厅骨架');
+ assert.equal(new Set(sets.map(s=>[...s].sort().join('#'))).size,30,'30 关几何签名应各不相同，地形不只差配色');
+ assert.equal(new Set(worlds.slice(1).map(w=>w.topo.key)).size,29,'29 关蓝图结构 key 应各不相同');
+ assert.ok(new Set(worlds.slice(1).map(w=>w.topo.levels)).size>=3,'蓝图关卡层数应覆盖 1/2/3/4 层中至少 3 档');
+ assert.ok(new Set(worlds.slice(1).map(w=>w.topo.site)).size>=3,'蓝图关卡场地类型应至少 3 种');
+ assert.ok(new Set(worlds.slice(1).map(w=>w.topo.hx+':'+w.topo.hz)).size>=8,'蓝图关卡场地尺寸应至少 8 种组合');
+ for(let i=1;i<worlds.length;i++){
+  const w=worlds[i],bp=blueprintOf(i);
+  if(w.topo.site!=='indoor')continue;
+  assert.ok(bp,`第 ${i+1} 关缺少蓝图`);
+  assert.ok(Array.isArray(bp.houses)&&bp.houses.length===0,`第 ${i+1} 关室内主楼蓝图不得含独立小房子`);
+  assert.ok(!w.stairs.some(s=>/^bp-hs/.test(s.id)),`第 ${i+1} 关室内关卡不应生成小房子楼梯结构`);
+ }
+});
+test('29 关蓝图结构契约：校验通过、室内与小房子互斥、levels 公式与 world.topo 一致',()=>{
+ const check=validateBlueprints();assert.equal(check.ok,true,check.errors.join('; '));
+ assert.equal(BLUEPRINTS.length,30);assert.equal(BLUEPRINT_COUNT,29);assert.equal(BLUEPRINTS[0],null,'第 1 关沿用 legacy 骨架');
+ for(let i=1;i<=BLUEPRINT_COUNT;i++){
+  const bp=blueprintOf(i);assert.ok(bp,`第 ${i+1} 关缺少蓝图`);
+  if(bp.site==='indoor'){
+   assert.ok(Array.isArray(bp.houses)&&bp.houses.length===0,`第 ${i+1} 关 indoor 蓝图不得含 houses`);
+   assert.ok(bp.main&&typeof bp.main==='object',`第 ${i+1} 关 indoor 蓝图需要主楼`);
+  }else{
+   assert.equal(bp.main,null,`第 ${i+1} 关非 indoor 蓝图不得含主楼`);
+   assert.ok(Array.isArray(bp.houses),`第 ${i+1} 关非 indoor 蓝图 houses 必须是数组`);
+  }
+  const houses=Array.isArray(bp.houses)?bp.houses:[];
+  const expected=bp.main?bp.main.levels:Math.max(1,...houses.map(h=>Array.isArray(h)?h[4]:h.levels));
+  assert.equal(bp.levels,expected,`第 ${i+1} 关 levels 应等于 ${bp.main?'main.levels':'max(1,...houses.levels)'}`);
+  assert.equal(makeWorld(i).topo.levels,bp.levels,`第 ${i+1} 关 world.topo.levels 应与蓝图一致`);
+ }
+});
+test('三十关布怪不嵌入障碍：每只怪可站立、可移动、楼层正确且回巢点安全',()=>{
+ const mobHeight=e=>e.kind==='boss'?3.35:e.kind==='crawler'?.78:e.kind==='twin'?1.9:e.elite?1.98:1.57;
+ let count=0;
+ for(let n=0;n<STAGE_COUNT;n++){
+  const r=makeRoom('local',true);addPlayer(r,'p','先锋');startStage(r,n);
+  const decks=r.world.parts.filter(b=>b.solid&&(b.kind==='deck'||b.kind==='foundation'));
+  const onFloor=(x,y,z)=>decks.some(b=>Math.abs(b.y+b.h*.5-y)<.05&&Math.abs(x-b.x)<=b.w*.5-.4&&Math.abs(z-b.z)<=b.d*.5-.4);
+  const mobs=Object.values(r.mob);assert.ok(mobs.length>0,`第 ${n+1} 关应有怪物`);
+  for(const e of mobs){
+   count++;
+   assert.equal(fits(r.world,r.m,r.destroyed,e.x,e.y,e.z,mobHeight(e),.39),true,`第 ${n+1} 关 ${e.id}/${e.kind} 嵌入障碍 @${e.x},${e.y},${e.z}`);
+   assert.ok([0,.82,-.82,1.45,-1.45].some(a=>{
+    const x=e.x+Math.sin(a)*3.4/60,z=e.z+Math.cos(a)*3.4/60;
+    return fits(r.world,r.m,r.destroyed,x,e.y,z,1.58,.39);}),`第 ${n+1} 关 ${e.id}/${e.kind} 无法移动`);
+   assert.ok(onFloor(e.x,e.y,e.z)&&Math.abs(support(r.world,r.m,r.destroyed,e.x,e.z,e.y+.06)-e.y)<=.05,`第 ${n+1} 关 ${e.id}/${e.kind} 悬空或错层`);
+   assert.ok(Math.hypot(e.x-e.home.x,e.z-e.home.z)<.01,`第 ${n+1} 关 ${e.id} 回巢点不在安全位置`);
+  }
+ }
+ assert.ok(count>=400,'三十关怪物总量应覆盖每关多层布怪');
+});
+test('三十关合法性：16 个模板、分区机关、三档掩体、坐标边界与碰撞索引逐关校验',()=>{
+ assert.equal(Object.keys(WORLD_TEMPLATES).length,16,'模板注册表应为 16 个');
+ assert.equal(new Set(STAGES.map(s=>s.template)).size,16,'30 关覆盖 16 个模板');
+ for(let i=0;i<STAGES.length;i++){
+  const cfg=STAGES[i];
+  assert.equal(cfg.elites.length,5,`第 ${i+1} 关应有 5 个精英`);
+  assert.ok(cfg.elites.every(([,k])=>ELITE_KINDS.includes(k)),`第 ${i+1} 关精英 kind 非法`);
+  assert.ok(Object.hasOwn(WORLD_TEMPLATES,cfg.template),`第 ${i+1} 关模板 ${cfg.template} 未注册`);
+  assert.ok(ZONES.has(cfg.zone),`第 ${i+1} 关 zone 非法 ${cfg.zone}`);
+  assert.ok(MATS.has(cfg.mat),`第 ${i+1} 关 mat 非法 ${cfg.mat}`);
+  assert.ok(MECHANICS.has(cfg.mechanic),`第 ${i+1} 关 mechanic 非法 ${cfg.mechanic}`);
+  assert.equal(cfg.final===true,i===FINAL_STAGE,`第 ${i+1} 关 final 标记`);
+  assert.equal(cfg.colors.length,5);assert.ok(cfg.colors.every(c=>Number.isInteger(c)&&c>=0&&c<=0xffffff));
+  const w=makeWorld(i),topo=w.topo,hx=topo?.hx??24,hz=topo?.hz??26;
+  const maxY=topo?(topo.levels-1)*(topo.floorH??4)+3.6:12;
+  assert.equal(w.cfg,cfg);assert.equal(w.patrols.length,5);
+  for(const type of ['main','exit'])assert.ok(w.pads.some(p=>p.type===type),`第 ${i+1} 关缺少 ${type} pad`);
+  assert.ok(w.grid instanceof Map&&w.grid.size>0&&Array.isArray(w.solids)&&w.solids.length>0&&Array.isArray(w.moving),`第 ${i+1} 关碰撞索引不可用`);
+  assert.ok(w.solids.every(b=>b.solid!==false));
+  assert.equal(fits(w,{on:false},{},w.spawn.x,w.spawn.y,w.spawn.z,STANCES.stand),true,`第 ${i+1} 关出生点应可站立`);
+  const count={prone:0,crouch:0,stand:0};
+  for(const b of w.parts){
+   assert.ok(PART_KINDS.has(b.kind),`第 ${i+1} 关 ${b.id} 材质 kind 非法 ${b.kind}`);
+   assert.ok([b.x,b.y,b.z,b.w,b.h,b.d].every(Number.isFinite),`第 ${i+1} 关 ${b.id} 坐标非有限数`);
+   assert.ok(Math.abs(b.x)+b.w/2<=hx+.85&&Math.abs(b.z)+b.d/2<=hz+.85,`第 ${i+1} 关 ${b.id} 坐标越界（场地 ±${hx}/±${hz}）`);
+   assert.ok(b.y-b.h/2>=-.5&&b.y+b.h/2<=maxY,`第 ${i+1} 关 ${b.id} 高度越界（上限 ${maxY}）`);
+   if(b.tier){
+    assert.ok(COVER_TIERS.includes(b.tier),`第 ${i+1} 关 ${b.id} 档位非法 ${b.tier}`);
+    assert.ok(Math.abs(b.y+b.h/2-(b.base??(b.y-b.h/2))-COVER_HEIGHTS[b.tier])<1e-9,`第 ${i+1} 关 ${b.id} ${b.tier} 高度不精确`);
+    count[b.tier]++;
+   }else if(['sand','crate','cart'].includes(b.kind))assert.fail(`第 ${i+1} 关 ${b.id} ${b.kind} 缺少 tier`);
+  }
+  for(const tier of COVER_TIERS)assert.ok(count[tier]>0,`第 ${i+1} 关缺少 ${tier} 掩体`);
+  if((i%6===0||i===FINAL_STAGE)&&w.stairs.length){
+   const s=w.stairs[0],m={on:false},p={x:s.x,y:s.y,z:s.start+.9,yaw:0};
+   for(let j=0;j<180;j++)locomotion(p,{z:1},step,w,m,{});assert.ok(p.y>=s.y+3.95,`第 ${i+1} 关 ${s.id} 上行失败`);
+   Object.assign(p,{x:s.x,y:s.y+4,z:s.end-.78,yaw:0,grounded:true,stance:'stand'});
+   for(let j=0;j<180;j++)locomotion(p,{z:-1},step,w,m,{});assert.ok(Math.abs(p.y-s.y)<.08,`第 ${i+1} 关 ${s.id} 下行失败`);
+  }
+ }
+});
 test('站、蹲、趴、冲刺滑铲、跳跃、掩体和排水物理',()=>{
- const w=makeWorld(1),m={on:false},dead={};assert.equal(fits(w,m,dead,0,0,-9,1.73),false);assert.equal(fits(w,m,dead,0,0,-9,1.08),false);assert.equal(fits(w,m,dead,0,0,-9,.56),true);
- assert.equal(partActive(w.parts.find(b=>b.id==='watergate'),m),true);m.on=true;assert.equal(partActive(w.parts.find(b=>b.id==='watergate'),m),false);
+ const w=makeWorld(0),m={on:false},dead={};
+ // 第 2 关改为蓝图结构，低闸与掩体改从第 1 关 legacy 骨架动态取位，保持三档站姿与机关语义。
+ const low=w.parts.find(b=>b.solid&&b.active&&b.y-b.h/2>=STANCES.prone&&b.y-b.h/2<STANCES.crouch-.11);
+ assert.ok(low,'第 1 关应保留仅容趴姿通过的低闸');
+ assert.equal(fits(w,m,dead,low.x,0,low.z,STANCES.stand),false);assert.equal(fits(w,m,dead,low.x,0,low.z,STANCES.crouch),false);assert.equal(fits(w,m,dead,low.x,0,low.z,STANCES.prone),true);
+ const gate=w.parts.find(b=>b.active);assert.ok(gate,'第 1 关应保留机关部件');
+ assert.equal(partActive(gate,m,dead),true);dead[gate.active==='cable'?'service-cable':gate.id]=1;assert.equal(partActive(gate,m,dead),false);
+ assert.equal(fits(w,m,dead,low.x,0,low.z,STANCES.stand),true,'机关解除后低闸处可站立通行');
  const p={x:0,y:0,z:22,yaw:0};locomotion(p,{jump:true},step,w,m,dead);assert.ok(p.y>.03);assert.equal(p.grounded,false);for(let i=0;i<70;i++)locomotion(p,{},step,w,m,dead);assert.equal(p.grounded,true);
  locomotion(p,{crouch:true},step,w,m,dead);assert.equal(p.stance,'crouch');locomotion(p,{prone:true},step,w,m,dead);assert.equal(p.stance,'prone');locomotion(p,{},step,w,m,dead);locomotion(p,{sprint:true,slide:true,z:1},step,w,m,dead);assert.equal(p.stance,'slide');assert.ok(p.energy<=85);
  assert.equal(rayWorld(w,m,{}, {x:-8,y:1.37,z:2},{x:0,y:0,z:-1},11).part.kind,'steel');
- const b=w.parts.find(b=>b.kind==='crate'&&b.y<1&&b.x===4);const origin={x:b.x,y:1.1,z:20};assert.equal(rayWorld(w,m,{},origin,{x:0,y:0,z:-1},4).part.id,b.id);assert.notEqual(rayWorld(w,m,{[b.id]:1},origin,{x:0,y:0,z:-1},4).part?.id,b.id);
+ const b=w.parts.find(b=>b.tier==='crouch'&&b.y<1&&b.solid&&!b.move);assert.ok(b,'第 1 关应有蹲姿掩体');
+ const origin={x:b.x,y:1.1,z:b.z+b.d/2+2};assert.equal(rayWorld(w,m,{},origin,{x:0,y:0,z:-1},4).part.id,b.id);assert.notEqual(rayWorld(w,m,{[b.id]:1},origin,{x:0,y:0,z:-1},4).part?.id,b.id);
 });
 test('独立滑铲不依赖冲刺，平地约 5 米，空中短按可在落地触发',()=>{
  const w=makeWorld(0),m={on:false},p={x:16,y:0,z:24,yaw:0};
@@ -167,9 +315,15 @@ test('独立滑铲不依赖冲刺，平地约 5 米，空中短按可在落地�
  Object.assign(p,{x:16,y:.12,z:24,grounded:false,vy:-1,stance:'stand',slide:0,energy:100});locomotion(p,{slide:true,z:1},step,w,m,{});for(let i=0;i<12;i++)locomotion(p,{z:1},step,w,m,{});assert.equal(p.stance,'slide');
 });
 test('低管道能恢复站姿，夹入实体可在暂停时脱困',()=>{
- const r=makeRoom('local',true);startStage(r,1);r.m.on=true;r.mob={};const p=addPlayer(r,'solo','先锋');
- Object.assign(p,{x:0,y:0,z:-12.9,yaw:0});for(let i=0;i<170;i++){move(r,p,{z:1,prone:true});tick(r,step);}assert.ok(p.z<-16);move(r,p,{});tick(r,step);assert.equal(p.stance,'stand');
- p.safe={x:0,y:0,z:23};Object.assign(p,{x:9,y:8,z:9,stance:'prone'});act(r,p,'pause');act(r,p,'unstuck');assert.equal(p.z,23);assert.equal(p.stance,'stand');assert.equal(p.teleport,1);
+ const r=makeRoom('local',true);r.m.on=true;r.mob={};
+ // 第 2 关换成蓝图后低管道不再固定，改从第 1 关 legacy 骨架动态取低闸位置验证趴姿穿行后恢复站姿。
+ const low=r.world.parts.find(b=>b.solid&&b.active&&b.y-b.h/2>=STANCES.prone&&b.y-b.h/2<STANCES.crouch-.11);
+ assert.ok(low,'第 1 关应保留仅容趴姿通过的低闸');
+ const p=addPlayer(r,'solo','先锋');
+ Object.assign(p,{x:low.x,y:0,z:low.z+low.d/2+1.5,yaw:0});for(let i=0;i<170;i++){move(r,p,{z:1,prone:true});tick(r,step);}assert.ok(p.z<low.z-low.d/2-.5,`趴姿应从低闸下方穿出 ${JSON.stringify(p)}`);move(r,p,{});tick(r,step);assert.equal(p.stance,'stand');
+ const block=r.world.parts.find(b=>b.solid&&!b.move&&b.y>0&&b.h>.5&&b.w<3&&b.d<3);
+ assert.ok(block,'第 1 关应有可卡入的实体');
+ p.safe={x:0,y:0,z:23};Object.assign(p,{x:block.x,y:block.y-block.h/2,z:block.z,stance:'prone'});act(r,p,'pause');act(r,p,'unstuck');assert.equal(p.z,23);assert.equal(p.stance,'stand');assert.equal(p.teleport,1);
 });
 test('慢弹可被侧移躲过，同队无伤、敌队击倒计分并重生',()=>{
  const r=makeRoom('PVP'),p=addPlayer(r,'a','甲','blue'),friend=addPlayer(r,'b','乙','blue'),enemy=addPlayer(r,'c','丙','red');r.mob={};
@@ -197,33 +351,75 @@ test('三种初始装备、快速点射、换弹、血包、单人暂停与天�
  p.health=40;click(r,p,'heal');assert.equal(p.health,92);assert.equal(p.kit,0);act(r,p,'pause');const t=r.time;run(r,2);assert.equal(r.time,t);act(r,p,'pause');tick(r,step);assert.ok(r.time>t);
  p.points=1;click(r,p,'talent',2);assert.equal(p.defense,37);assert.equal(p.max,103);click(r,p,'respec');assert.equal(p.defense,30);assert.equal(p.points,1);
 });
-test('闸门工作、五关顺序结算、双生只计一个目标、Boss 三阶段与撤离',()=>{
+test('闸门工作、三十关顺序结算、双生只计一个目标、Boss 三阶段与撤离',()=>{
  const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');
- for(let level=0;level<5;level++){
+ // 蓝图关卡层数与墙体各不相同：楼层只从 topo.floors 取（优先较高层），并在场地内用 rayWorld 找一条 -z 方向、长约 2.1 米的无遮挡通道。
+ const lane=(aimOff,dist=2.1)=>{
+  const t=r.world.topo,mx=Math.max(1,t.hx-2),mz=Math.max(1,t.hz-2-dist),lim=(v,max)=>Math.max(-max,Math.min(max,v));
+  const spread=f=>[0,1.8,-1.8,3.6,-3.6].map(o=>f+o);
+  const xs=[0,.3,-.3,.6,-.6,.9,-.9].flatMap(f=>spread(f*mx)).map(v=>lim(v,mx));
+  const szs=[0,.35,-.35,.7,-.7,1,-1].flatMap(f=>spread(f*mz)).map(v=>lim(v,mz));
+  for(const y of [...t.floors].reverse())for(const x of xs)for(const sz of szs){
+   const z=sz-dist,o={x,y:y+1.62,z:sz};
+   if(rayWorld(r.world,r.m,r.destroyed,o,{x:0,y:0,z:-1},dist).part!==null)continue;
+   const ad=aim(0,Math.atan2(aimOff-1.62,dist));
+   if(rayWorld(r.world,r.m,r.destroyed,o,ad,dist/Math.abs(ad.z)).part!==null)continue;
+   if(!fits(r.world,r.m,r.destroyed,x,y,sz,STANCES.stand))continue;
+   return {x,y,z,aim:y+aimOff};
+  }
+  assert.fail(`战区 ${r.stage+1} 找不到无遮挡的射击通道`);
+ };
+ for(let level=0;level<=FINAL_STAGE;level++){
   assert.equal(r.stage,level);const pad=r.world.pads.find(a=>a.type==='main');Object.assign(p,{x:pad.x,y:pad.y,z:pad.z+1.1,interact:0,immune:r.time+10});click(r,p,'use');assert.equal(r.m.on,true);
-  const list=Object.values(r.mob).filter(e=>e.elite);for(const e of list){e.x=0;e.z=22;e.y=8;e.hp=1;e.open=r.time+100;if(e.kind==='twin'&&((Math.floor(r.time/3)%2===0)===!!e.shadow))r.time+=3.01;shot(r,p,e,9.52,2.1);}
-  assert.equal(r.elites,5,`战区 ${level+1} 精英计数`);if(level===4)break;
+  // 无遮挡通道让怪物 AI 也看得见玩家，先冻结本关怪物与弹幕/危险区，避免反射护罩、慢速泡泡或靶场杂物抢走子弹。
+  for(const e of Object.values(r.mob))Object.assign(e,{stunUntil:r.time+100,attack:r.time+100,cast:0,ward:0});
+  const list=Object.values(r.mob).filter(e=>e.elite);for(const e of list){
+   if(e.kind==='twin'&&((Math.floor(r.time/3)%2===0)===!!e.shadow))r.time+=3.01;
+   const ch=lane(1.52,2.1);r.bullets={};r.haz={};Object.assign(e,{x:ch.x,y:ch.y,z:ch.z,hp:1,open:r.time+100});shot(r,p,e,ch.aim,2.1);
+  }
+  assert.equal(r.elites,5,`战区 ${level+1} 精英计数`);if(level===FINAL_STAGE)break;
   assert.equal(r.ready,true);const exit=r.world.pads.find(a=>a.type==='exit');Object.assign(p,{x:exit.x,y:exit.y,z:exit.z+1.1,interact:0});click(r,p,'use');
  }
- assert.ok(p.level>1);assert.ok(p.mods[1]>=25);const b=r.mob.boss;assert.equal(b.phase,1);Object.assign(b,{x:0,y:4,z:22,attack:r.time+100,hp:b.max*.669});shot(r,p,b,b.y+2.2,2.1);assert.equal(b.phase,2);assert.equal(r.m.on,false);
- const blocked=b.hp;shot(r,p,b,b.y+2.2,2.1);assert.equal(b.hp,blocked);
- const panel=r.world.pads.find(a=>a.type==='main');Object.assign(p,{x:panel.x,y:panel.y,z:panel.z+1.1,interact:0});click(r,p,'use');b.hp=b.max*.329;shot(r,p,b,b.y+2.2,2.1);assert.equal(b.phase,3);
- b.hp=1;shot(r,p,b,b.y+2.2,2.1);assert.equal(b.hp,1);const vent=r.world.pads.find(a=>a.type==='vent');Object.assign(p,{x:vent.x,y:vent.y,z:vent.z+1.1,interact:0});click(r,p,'use');shot(r,p,b,b.y+2.2,2.1);assert.equal(r.mob.boss,undefined);assert.equal(r.ready,true);
+ assert.ok(p.level>1);assert.ok(p.mods[1]>=25,'三十关累计改件');
+ // 三十关累计的大量改件会让单发弱点伤害直接击杀首领，先归一化到旧 5 关的量级再验三阶段。
+ p.mods[1]=25;
+ const b=r.mob.boss;assert.equal(b.phase,1);
+ const bossShot=()=>{const ch=lane(2.2,2.1);r.bullets={};r.haz={};Object.assign(b,{x:ch.x,y:ch.y,z:ch.z,attack:r.time+100,cast:0,stunUntil:r.time+100});shot(r,p,b,ch.aim,2.1);};
+ b.hp=b.max*.669;bossShot();assert.equal(b.phase,2);assert.equal(r.m.on,false);
+ const blocked=b.hp;bossShot();assert.equal(b.hp,blocked);
+ const panel=r.world.pads.find(a=>a.type==='main');Object.assign(p,{x:panel.x,y:panel.y,z:panel.z+1.1,interact:0});click(r,p,'use');b.hp=b.max*.329;bossShot();assert.equal(b.phase,3);
+ b.hp=1;bossShot();assert.equal(b.hp,1);const vent=r.world.pads.find(a=>a.type==='vent');Object.assign(p,{x:vent.x,y:vent.y,z:vent.z+1.1,interact:0});click(r,p,'use');bossShot();assert.equal(r.mob.boss,undefined);assert.equal(r.ready,true);
  const exit=r.world.pads.find(a=>a.type==='exit');Object.assign(p,{x:exit.x,y:exit.y,z:exit.z+1.1,interact:0});click(r,p,'use');assert.equal(r.won,true);
+});
+test('开启下一关不要求清理完精英；最终关仍需击破首领撤离',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');
+ const useExit=()=>{const exit=r.world.pads.find(a=>a.type==='exit');Object.assign(p,{x:exit.x,y:exit.y,z:exit.z+1.1,interact:0});click(r,p,'use');};
+ useExit();assert.equal(r.stage,1);assert.equal(r.elites,0);assert.equal(r.ready,false);assert.equal(r.won,false);
+ startStage(r,FINAL_STAGE);useExit();assert.equal(r.won,false);assert.equal(r.stage,FINAL_STAGE);assert.equal(r.boss,false);
+ r.ready=true;useExit();assert.equal(r.won,true);
+});
+test('GM 切关：单人与联机战役直达指定战区，单挑与越界值无效',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');
+ act(r,p,'gmStage',17);assert.equal(r.stage,17);assert.equal(r.elites,0);assert.equal(r.won,false);assert.equal(r.paused,false);
+ act(r,p,'gmStage',999);assert.equal(r.stage,17);act(r,p,'gmStage',-1);assert.equal(r.stage,17);act(r,p,'gmStage',1.5);assert.equal(r.stage,17);
+ const q=makeRoom('ROOM',false),a=addPlayer(q,'one','甲'),b=addPlayer(q,'two','乙');q.paused=true;a.vote=true;b.vote=true;
+ act(q,a,'gmStage',29);assert.equal(q.stage,29);assert.equal(q.paused,false);assert.equal(a.vote,false);assert.equal(b.vote,false);
+ const d=makeRoom('DUEL',false,'duel'),x=addPlayer(d,'x','X','blue');act(d,x,'gmStage',3);assert.equal(d.stage,0);assert.equal(d.mode,'duel');
 });
 test('首领重试保留进度；联机倒地救援、检查点一致投票',()=>{
  const r=makeRoom('ABC',false),p=addPlayer(r,'one','一'),q=addPlayer(r,'two','二');act(r,p,'pause');assert.equal(r.paused,false);act(r,q,'pause');assert.equal(r.paused,true);act(r,q,'pause');assert.equal(r.paused,false);
  q.down=r.time+10;q.health=0;p.interact=0;click(r,p,'use');assert.equal(q.down,0);assert.ok(q.health>0);
- startStage(r,4);r.elites=5;r.boss=true;r.retry=true;p.level=6;act(r,p,'retry');assert.equal(r.retry,false);assert.equal(r.stage,4);assert.equal(r.elites,5);assert.equal(r.mob.boss.phase,1);assert.equal(p.level,6);
+ startStage(r,FINAL_STAGE);r.elites=5;r.boss=true;r.retry=true;p.level=6;act(r,p,'retry');assert.equal(r.retry,false);assert.equal(r.stage,FINAL_STAGE);assert.equal(r.elites,5);assert.equal(r.mob.boss.phase,1);assert.equal(p.level,6);
 });
 
 async function ticket(base,name){const res=await fetch(base+'/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});assert.equal(res.status,200);return res.headers.get('set-cookie').split(';')[0];}
 function connect(url,cookie){const ws=new WebSocket(url,{headers:{cookie}}),messages=[];ws.on('message',v=>messages.push(JSON.parse(v.toString())));return {ws,messages,async send(m,pred){ws.send(JSON.stringify(m));return await this.wait(pred);},async wait(fn){const end=Date.now()+3500;while(Date.now()<end){const j=messages.findIndex(fn);if(j>=0)return messages.splice(j,1)[0];await new Promise(r=>setTimeout(r,15));}throw new Error('未找到预期的服务器快照');}};}
 test('真实 WebSocket：四人房、输入和机关双端同步、错误码与满房处理',async t=>{
  const {server,rooms,wss}=createGameServer();server.listen(0,'127.0.0.1');await once(server,'listening');t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});const port=server.address().port;const url=`ws://127.0.0.1:${port}/room`;
- for(const path of ['/','/style.css','/world.mjs','/render.mjs','/client.mjs','/vendor/three.module.js','/vendor/three.core.js']){const res=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(res.status,200,path);await res.arrayBuffer();}
+ for(const path of ['/','/style.css','/world.mjs','/render.mjs','/client.mjs','/vendor/three.module.js','/vendor/three.core.js','/frontier-weapons.mjs','/frontier-props.mjs','/frontier-icons.mjs','/frontier-scene.mjs','/frontier-hud.css']){const res=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(res.status,200,path);await res.arrayBuffer();}
  assert.equal((await fetch(`http://127.0.0.1:${port}/package.json`)).status,404);
- for(const path of ['/characters.mjs','/character-motion.mjs','/relay-scene.mjs','/vendor/three-addons/loaders/GLTFLoader.js','/vendor/three-addons/utils/BufferGeometryUtils.js','/vendor/three-addons/utils/SkeletonUtils.js']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.match(asset.headers.get('content-type'),/^text\/javascript/);await asset.arrayBuffer();}
+ for(const path of ['/characters.mjs','/character-motion.mjs','/relay-scene.mjs','/frontier-weapons.mjs','/frontier-props.mjs','/frontier-icons.mjs','/frontier-scene.mjs','/stages.mjs','/world-templates.mjs','/stage-data-a.mjs','/stage-data-b.mjs','/stage-data-c.mjs','/maps-sci-fi.mjs','/maps-industrial.mjs','/maps-varied.mjs','/vendor/three-addons/loaders/GLTFLoader.js','/vendor/three-addons/utils/BufferGeometryUtils.js','/vendor/three-addons/utils/SkeletonUtils.js']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.match(asset.headers.get('content-type'),/^text\/javascript/,path);await asset.arrayBuffer();}
+ const skin=await fetch(`http://127.0.0.1:${port}/frontier-hud.css`);assert.match(skin.headers.get('content-type'),/^text\/css/);assert.match(await skin.text(),/^body\[data-ui-skin="frontier"\]/m);
  for(const path of ['/kaykit-operative.glb','/kaykit-elite.glb','/delta-operator.glb']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.equal(asset.headers.get('content-type'),'model/gltf-binary');const data=Buffer.from(await asset.arrayBuffer());assert.equal(data.toString('ascii',0,4),'glTF');assert.equal(data.readUInt32LE(4),2);assert.equal(data.readUInt32LE(8),data.length);const doc=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));assert.ok(doc.skins.length);if(path==='/delta-operator.glb'){assert.ok(doc.nodes.some(x=>x.name==='LeftHand'));assert.ok(doc.nodes.some(x=>x.name==='Spine'));assert.equal(doc.animations,undefined);assert.ok(data.length<3_000_000);}else{assert.ok(doc.nodes.some(x=>x.name==='handslot.r'));assert.ok(doc.animations.some(x=>x.name==='2H_Ranged_Reload'));}}
  const base=`http://127.0.0.1:${port}`,unauth=new WebSocket(url);const [err]=await once(unauth,'error');assert.match(err.message,/401/);
  const cookie=await ticket(base,'先锋⚡');const info=await fetch(base+'/session',{headers:{cookie}});assert.deepEqual(await info.json(),{name:'先锋⚡'});
@@ -561,7 +757,8 @@ test('掩体遮挡分档生效，所有关卡与单挑地图掩体高度规范�
  assert.ok(sees(-12,.45,12),'趴姿掩体应挡住趴姿眼位 0.45');assert.equal(sees(-12,.97,12),null,'蹲姿眼位 0.97 应越过趴姿掩体');
  assert.ok(sees(4,.97,21),'蹲姿掩体应挡住蹲姿眼位 0.97');assert.equal(sees(4,1.62,21),null,'站姿眼位 1.62 应越过蹲姿掩体');
  assert.ok(sees(-8,1.62,2,6),'站姿掩体应挡住站姿眼位 1.62');assert.ok(sees(-8,.45,2,6),'站姿掩体也应挡住趴姿视线');
- const worlds=[['红砂货站',makeWorld(0)],['潮汐泵站',makeWorld(1)],['熔芯铸造厂',makeWorld(2)],['折光观测塔',makeWorld(3)],['零点核心',makeWorld(4)],['沙城对决',makeDuelWorld('sand')],['星环中继站',makeDuelWorld('relay')]];
+ const worlds=STAGES.map((s,i)=>[`第 ${i+1} 关 ${s.name}`,makeWorld(i)]);
+ worlds.push(['沙城对决',makeDuelWorld('sand')],['星环中继站',makeDuelWorld('relay')]);
  for(const [name,world] of worlds){
   const count={prone:0,crouch:0,stand:0};
   for(const b of world.solids){
@@ -654,4 +851,180 @@ test('投掷弹道预测与服务器实际落点一致，并预测反弹与落�
  assert.ok(bounce.bounces>=1,'手雷触地反弹');assert.ok(bounce.points.some(q=>q.seg>=1),'反弹后仍有轨迹点');
  const gy=support(r.world,r.m,r.destroyed,bounce.explode.x,bounce.explode.z,bounce.explode.y+.6);assert.ok(Number.isFinite(gy),'落点地面高度可求');
  const fireP=predictThrow(r.world,r.m,r.destroyed,{x:16,y:1.2,z:20},{x:0,y:-6,z:-8},4,'fire',NADES[1]);assert.ok(fireP.hit,'燃烧弹碰物即炸');assert.equal(fireP.bounces,0);assert.equal(fireP.radius,NADES[1].radius);
+});
+
+test('Frontier 资产契约：三把武器、投掷物、拾取物、危险区、20 种材质与 39 枚图标',()=>{
+ const kit=frontierActorWeapons();
+ assert.deepEqual(kit.muzzles,[[0,.10,-.34],[0,.02,-.85],[0,.05,-.97]]);
+ assert.equal(kit.models.length,3);
+ assert.ok(kit.models.every(m=>m.isGroup&&m.visible===false));
+ assert.equal(typeof kit.dispose,'function');kit.dispose();
+ for(let i=0;i<3;i++){
+  const gun=frontierGunModel(i),hands=gun.userData.classicHands;
+  assert.equal(hands.length,2,`武器 ${i} 的经典手套占位`);
+  assert.ok(hands.every(m=>m.isMesh&&typeof m.userData.wpnRole==='string'&&m.userData.wpnRole.length>0),`武器 ${i} 手套带 wpnRole`);
+  assert.equal(typeof gun.dispose,'function');gun.dispose();
+ }
+ assert.equal(FRONTIER_ICON_PREFIX,'fi-');
+ assert.equal(FRONTIER_ICON_KEYS.length,39);
+ for(const key of ['pistol','sniper','knife','weapon-0','weapon-1','weapon-2','frag','fire','flash','health','ammo','armor','blue','red','monster','assault','precision','guard','diamond','crosshair']){
+  assert.ok(FRONTIER_ICON_KEYS.includes(key),`缺少关键图标 ${key}`);
+ }
+ for(const key of FRONTIER_ICON_KEYS){
+  const svg=FRONTIER_ICONS[key];
+  assert.equal(typeof svg,'string',`${key} 应为字符串`);
+  assert.match(svg,/^<svg viewBox="0 0 48 48"[^>]*>[\s\S]*<\/svg>$/,`${key} 应为完整 SVG`);
+  assert.match(svg,/<(path|circle|rect|polygon)\b/,`${key} 应含矢量图元`);
+  assert.doesNotMatch(svg,/url\(|<script|<image|<foreignObject|href=|https?:/i,`${key} 不应含外链 url( 或外部资源`);
+ }
+ assert.equal(installFrontierIcons(),null,'Node 无 document 时 installFrontierIcons 降级返回 null');
+ assert.equal(frontierIcon('pistol'),null,'Node 无 document 时 frontierIcon 降级返回 null');
+ const kinds=['wall','foundation','deck','pillar','steel','cart','crate','sand','rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror'];
+ const mats=frontierMaterials({colors:[0x43494b,0x8c5b40,0xe4864d,0xffbe86,0x5b4648]});
+ assert.equal(Object.keys(mats).length,20);
+ assert.deepEqual(Object.keys(mats),kinds);
+ for(const kind of kinds){assert.ok(mats[kind].isMeshStandardMaterial,`${kind} 应为标准材质`);assert.equal(mats[kind].vertexColors,true,`${kind} 应开启顶点色`);}
+ const pick=frontierPickup('health');
+ assert.ok(pick.g?.isGroup&&Array.isArray(pick.m)&&pick.m.length>0,'frontierPickup 返回 {g,m}');
+ const held=frontierNadeModel(0);assert.equal(held.userData.held,0);
+ const world=frontierNadeWorld('frag');assert.ok(world.isGroup);
+ const meshes=[];world.traverse(o=>{if(o.isMesh)meshes.push(o);});
+ assert.ok(meshes.length>0,'飞行投掷物应生成网格');
+ assert.ok(meshes.every(m=>typeof m.userData.wpnRole==='string'&&m.userData.wpnOwn===true),'每个 Mesh 带 wpnRole/wpnOwn');
+ const danger=frontierDanger({rad:2});
+ assert.ok(danger.g?.isGroup&&danger.fill?.isMaterial&&danger.rim?.isMaterial,'frontierDanger 返回 {g,fill,rim}');
+});
+
+test('HUD 皮肤与图标静态接入：样式顺序、body 皮肤、真实 symbol 引用',async()=>{
+ const html=await readFile(new URL('./index.html',import.meta.url),'utf8');
+ const css=html.indexOf('<link rel="stylesheet" href="./style.css">'),skin=html.indexOf('<link rel="stylesheet" href="./frontier-hud.css">');
+ assert.ok(css>=0&&skin>css,'frontier-hud.css 必须在 style.css 之后');
+ assert.match(html,/<body data-ui-skin="frontier">/);
+ assert.match(html,/src="\.\/client\.mjs\?v=2026\.12\.20\.2400"/);
+ const icons=[...html.matchAll(/<svg data-icon="([^"]+)"[^>]*><use href="#fi-([^"]+)"><\/use><\/svg>/g)];
+ assert.ok(icons.length>=8,`静态图标节点数 ${icons.length}`);
+ for(const [,id,target] of icons){assert.ok(FRONTIER_ICONS[id],`未知图标 ${id}`);assert.equal(id,target);}
+ const keys=new Set(icons.map(m=>m[1]));
+ for(const key of ['pistol','frag','fire','flash','health','armor','ammo','blue','red','precision'])assert.ok(keys.has(key),`静态装饰缺少 ${key}`);
+ const client=await readFile(new URL('./client.mjs',import.meta.url),'utf8');
+ assert.match(html,/30 个战区/,'index.html 应标注 30 个战区');
+ assert.match(html,/150 个精英目标/,'index.html 应标注 150 个精英目标');
+ assert.doesNotMatch(client,/五战区|五个战区/,'client.mjs 不得残留旧 5 关硬编码文案');
+ assert.equal(STAGES.length,30,'章节列表应与 30 关数据一致');
+ const chapter=client.split('\n').find(l=>l.includes('const Chapter='));
+ assert.ok(chapter,'client.mjs 应生成章节列表');
+ assert.match(chapter,/STAGES\.entries\(\)/,'章节列表按 STAGES.entries() 遍历 30 关');
+ assert.match(chapter,/String\(i\+1\)\.padStart\(2,'0'\)/,'章节序号补零到两位');
+ assert.match(chapter,/Chapter\.append\(e\)/,'每关生成一个章节节点');
+});
+
+test('frontier-fx 契约：12 个导出、共享几何标记、火花/标记/材质实例自有',()=>{
+ const names=['frontierArcDots','frontierArcDisc','frontierArcRing','frontierSparkGeometry','frontierSparkMaterial',
+  'frontierBubbleGeometry','frontierBubbleMaterial','frontierSwingArc','frontierIndicatorRing',
+  'frontierMarkerGeometry','frontierTrailMaterial','disposeFrontierFx'];
+ assert.deepEqual(Object.keys(frontierFx).sort(),names.slice().sort());
+ assert.deepEqual(frontierWeaponRoles(),['frame','grip','barrel','edge','accent','hands']);
+ const shared=['frontierArcDots','frontierArcDisc','frontierArcRing','frontierBubbleGeometry','frontierSwingArc','frontierIndicatorRing'];
+ for(const name of shared){
+  const g=frontierFx[name]();
+  assert.ok(g.isBufferGeometry,`${name} 应返回 BufferGeometry`);
+  assert.equal(typeof g.userData.frontierFxShared,'string',`${name} 必须带 clearScene 排除标记`);
+  assert.ok(frontierFx[name]()===g,`${name} 必须是共享缓存单例`);
+ }
+ const all=new Set(shared.map(n=>frontierFx[n]()));
+ assert.equal(all.size,6,'6 个长生命周期共享几何互不复用');
+ for(const n of [3,5,10,13,14]){
+  const g=frontierFx.frontierSparkGeometry(n);
+  assert.equal(g.attributes.position.count,n);
+  assert.equal(g.attributes.position.array.length,n*3,`火花 n=${n} 的 position.array.length 必须等于 n*3`);
+  assert.equal(g.attributes.color.count,n);
+  assert.equal(g.userData.frontierFx.own,true);
+  g.translate(1,2,3);assert.equal(g.attributes.position.array.length,n*3,'translate 不改变顶点数');
+ }
+ assert.ok(frontierFx.frontierMarkerGeometry('red').isBufferGeometry);
+ assert.ok(frontierFx.frontierMarkerGeometry('blue').isBufferGeometry);
+ assert.notEqual(frontierFx.frontierMarkerGeometry('blue'),frontierFx.frontierMarkerGeometry('blue'),'标记几何每实例独立');
+ assert.ok(frontierFx.frontierSparkMaterial(0xa8e3ef,.11).isPointsMaterial);
+ assert.equal(frontierFx.frontierBubbleMaterial().opacity,.30);
+ assert.ok(frontierFx.frontierTrailMaterial(0xffc08a).isLineBasicMaterial);
+ assert.equal(typeof frontierFx.disposeFrontierFx,'function');
+});
+
+test('场上投掷物运行期几何不退化：五套 applyWeaponStyle 前后主造型与类型色恒定',()=>{
+ const styles=['classic','voxel','imported','frontier','delta'];
+ for(const kind of ['frag','fire','flash']){
+  const g=frontierNadeWorld(kind),meshes=[];g.traverse(o=>{if(o.isMesh)meshes.push(o);});
+  assert.ok(meshes.length>0,`${kind} 应生成网格`);
+  assert.ok(meshes.every(m=>m.userData.wpnRole==='detail'&&m.userData.wpnOwn===true),`${kind} 全部件应为自定义 detail 角色`);
+  const geos=meshes.map(m=>m.geometry),mats=meshes.map(m=>m.material);
+  assert.ok(new Set(geos).size>1,`${kind} 主造型应保持多种几何，不能被压成单款 s.geometry`);
+  const kindMeshes=meshes.filter(m=>m.userData.wpnKind),kindColors=kindMeshes.map(m=>m.material.color.getHex());
+  assert.ok(kindMeshes.length>0,`${kind} 应保留类型发光件`);
+  assert.ok(kindColors.every(c=>c===FRONTIER_NADE_COLORS[kind]),`${kind} 类型发光色应等于类型色`);
+  for(const style of styles){
+   assert.equal(applyWeaponStyle(g,style),0,`${kind}/${style} 应完全跳过`);
+   for(let i=0;i<meshes.length;i++){
+    assert.equal(meshes[i].geometry,geos[i],`${kind}/${style} 第 ${i} 件几何身份被替换`);
+    assert.equal(meshes[i].material,mats[i],`${kind}/${style} 第 ${i} 件材质被替换`);
+   }
+   for(let i=0;i<kindMeshes.length;i++)assert.equal(kindMeshes[i].material.color.getHex(),kindColors[i],`${kind}/${style} 类型色被改写`);
+  }
+ }
+});
+
+test('静态白名单提供 frontier-fx.mjs：200 与 JavaScript MIME',async t=>{
+ const {server,wss}=createGameServer();server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const res=await fetch(base+'/frontier-fx.mjs');
+ assert.equal(res.status,200);
+ assert.match(res.headers.get('content-type'),/^text\/javascript/);
+ assert.match(await res.text(),/export function frontierArcDots/);
+ for(const name of NEW_MODULES){const asset=await fetch(`${base}/${name}`);assert.equal(asset.status,200,`${name} 应在静态白名单中返回 200`);assert.match(asset.headers.get('content-type'),/^text\/javascript/,`${name} 应返回 JavaScript MIME`);await asset.arrayBuffer();}
+ const head=await fetch(base+'/frontier-fx.mjs',{method:'HEAD'});assert.equal(head.status,200);
+ assert.equal((await fetch(base+'/package.json')).status,404);
+});
+
+test('GM 窗口静态接入：双击 fps 入口、关卡下拉与 gmStage 命令',async()=>{
+ const html=await readFile(new URL('./index.html',import.meta.url),'utf8'),client=await readFile(new URL('./client.mjs',import.meta.url),'utf8'),css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+ assert.match(html,/id="gm" class="modal" hidden/);assert.match(html,/id="gmStage"/);assert.match(html,/id="gmApply"/);assert.match(html,/id="gmClose"/);
+ assert.match(client,/fpsEl\.addEventListener\('pointerup'/);assert.match(client,/act\('gmStage',n\)/);assert.match(client,/function openGM/);
+ assert.match(css,/\.fps\{[^}]*pointer-events:auto/);assert.match(css,/\.fps::after/);
+});
+test('30 关动态文案：战区总数与精英目标数取自 STAGES，章节面板可滚动',async()=>{
+ const client=await readFile(new URL('./client.mjs',import.meta.url),'utf8'),css=await readFile(new URL('./style.css',import.meta.url),'utf8');
+ const line=needle=>{const found=client.split('\n').find(l=>l.includes(needle));assert.ok(found,`client.mjs 缺少 ${needle} 代码行`);return found;};
+ const missionIndex=line("set('missionIndex'"),finishKicker=line("set('finishKicker'");
+ assert.match(missionIndex,/String\(STAGES\.length\)\.padStart\(2,'0'\)/,'missionIndex 总战区数来自 STAGES.length');
+ assert.match(finishKicker,/String\(STAGES\.length\)\.padStart\(2,'0'\)/,'finishKicker 总战区数来自 STAGES.length');
+ assert.doesNotMatch(missionIndex,/\/ 05|\/ 5\b/,'missionIndex 不硬编码 5 关');
+ assert.doesNotMatch(finishKicker,/\/ 05|\/ 5\b/,'finishKicker 不硬编码 5 关');
+ assert.match(line('const eliteTotal='),/STAGES\[state\.stage\]\?\.elites\.length/,'精英总数取当关 elites.length');
+ const missionCount=line("set('missionCount'"),dots=line("$('dots').replaceChildren");
+ assert.match(missionCount,/\$\{eliteTotal\}/,'missionCount 精英分母用 eliteTotal');
+ assert.match(dots,/length:eliteTotal/,'dots 节点数用 eliteTotal');
+ assert.doesNotMatch(missionCount,/\/ 05|\/ 5\b/,'missionCount 不硬编码 5 个精英');
+ assert.doesNotMatch(dots,/length:5\b/,'dots 不硬编码 5 个节点');
+ const operation=css.split('\n').find(l=>l.startsWith('.operation{max-height'));
+ assert.ok(operation,'style.css 应有 .operation 限高规则');
+ assert.match(operation,/max-height:/);assert.match(operation,/overflow-y:auto/);
+ const chapters=css.split('\n').find(l=>l.startsWith('#chapters{'));
+ assert.ok(chapters,'style.css 应有 #chapters 规则');
+ assert.match(chapters,/max-height:/);assert.match(chapters,/overflow-y:auto/);
+});
+
+test('换关卡渲染资源释放与服务端白名单静态契约（仅静态断言，不验证运行期 GPU 释放）',async()=>{
+ // 静态契约：只读源码文本，不启动浏览器、不实例化 View、不验证 GPU 资源是否真的被释放。
+ const render=await readFile(new URL('./render.mjs',import.meta.url),'utf8');
+ const start=render.indexOf(' setWorld(key){'),end=render.indexOf('\n remove(key,id){',start);
+ assert.ok(start>=0&&end>start,'render.mjs 应有 setWorld(key) 方法体');
+ const body=render.slice(start,end);
+ assert.match(body,/disposeFrontierScene\(this\.map\)/,'setWorld 应释放 frontier 场景材质');
+ assert.match(body,/disposeFrontierProps\(this\.map\)/,'setWorld 应释放 frontier 道具资源');
+ assert.match(body,/this\.scene\.remove\(this\.map\)/,'setWorld 应移除旧地图节点');
+ assert.match(body,/clearScene\(this\.map\)/,'setWorld 应清空旧场景几何');
+ const server=await readFile(new URL('./server.mjs',import.meta.url),'utf8');
+ const whitelist=server.split('\n')[10];
+ assert.ok(whitelist?.includes("files.set(`/${name}`"),'server.mjs:11 应为模块白名单注册行');
+ for(const name of NEW_MODULES)assert.ok(whitelist.includes(`'${name}'`),`server.mjs:11 白名单缺少 ${name}`);
 });

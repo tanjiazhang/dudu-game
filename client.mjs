@@ -1,16 +1,23 @@
-import {View} from './render.mjs?v=2026.12.20.1710';
-import {CHARACTER_STYLE_LABELS,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.1710';
-import {AudioEngine} from './audio.mjs?v=2026.12.20.1710';
-import {STAGES,WEAPONS,NADES,STANCES,TEAMS,DUEL_MAPS,DEFAULT_DUEL_MAP,duelMapId,mapKey,aim,rayBox,rayWorld,clamp,locomotion,partActive,partPosition,playerHit,predictThrow,support} from './world.mjs?v=2026.12.20.1710';
-import {addPlayer,makeRoom,command,tick,snapshot,TALENTS,DUEL} from './game.mjs?v=2026.12.20.1710';
+import {View} from './render.mjs?v=2026.12.20.2400';
+import {CHARACTER_STYLE_LABELS,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.2400';
+import {AudioEngine} from './audio.mjs?v=2026.12.20.2400';
+import {STAGES,WEAPONS,NADES,STANCES,TEAMS,DUEL_MAPS,DEFAULT_DUEL_MAP,duelMapId,mapKey,aim,rayBox,rayWorld,clamp,locomotion,partActive,partPosition,playerHit,predictThrow,support} from './world.mjs?v=2026.12.20.2400';
+import {addPlayer,makeRoom,command,tick,snapshot,TALENTS,DUEL} from './game.mjs?v=2026.12.20.2400';
+import {installFrontierIcons,frontierIcon,FRONTIER_ICONS} from './frontier-icons.mjs?v=2026.12.20.2400';
+import {blueprintOf} from './stage-blueprints.mjs?v=2026.12.20.2400';
 const $=id=>document.getElementById(id),set=(id,v)=>{const o=$(id);if(o.textContent!==String(v))o.textContent=v;},hide=(id,v)=>$(id).hidden=v;
+installFrontierIcons();
+const fiIcon=(id,cls='fi-sm')=>frontierIcon(FRONTIER_ICONS[id]?id:'diamond',cls);
+// 幂等图标切换：只改既有 <svg data-icon> 的 symbol 引用，绝不新增节点（hud() 每帧调用）
+const fiRoleCache=new Map(),fiRole=r=>{if(!fiRoleCache.has(r))fiRoleCache.set(r,document.querySelector(`svg[data-fi-role="${r}"]`));return fiRoleCache.get(r);};
+function fiSet(svg,key){if(!svg)return;const k=FRONTIER_ICONS[key]?key:'diamond';if(svg.dataset.icon===k)return;svg.dataset.icon=k;const u=svg.querySelector('use');if(u)u.setAttribute('href',`#fi-${k}`);}
 const defs={forward:['前进','KeyW'],back:['后退','KeyS'],left:['左移','KeyA'],right:['右移','KeyD'],jump:['跳跃','Space'],sprint:['冲刺','ShiftLeft'],crouch:['蹲伏','KeyC'],slide:['滑铲','KeyX'],prone:['趴下','KeyZ'],unstuck:['脱困','KeyK'],use:['交互／救援','KeyF'],heal:['使用医疗包','KeyH'],reload:['换弹','KeyR'],view:['切换视角','KeyV'],shoulder:['切换肩位','KeyQ'],pause:['暂停菜单','Escape'],talent:['升级面板','Tab'],intel:['地图','KeyM'],w0:['手枪','Digit1'],w1:['狙击枪','Digit2'],w2:['刀','Digit3'],cycle:['切换下一把武器','KeyG'],fire:['射击／挥刀','Mouse0'],ads:['瞄准','Mouse2'],nade:['手雷（拉线／投掷）','Digit4'],molotov:['燃烧弹（拉线／投掷）','Digit5'],flash:['闪光弹（拉线／投掷）','Digit6']};
 const initial=()=>Object.fromEntries(Object.entries(defs).map(([k,v])=>[k,v[1]]));
 const defaults={keys:initial(),touchLayout:{},touchScale:1,sensitivity:.45,quality:'low',characterStyle:DEFAULT_CHARACTER_STYLE,sprintMode:'hold',crouchMode:'hold',adsMode:'hold',volume:.45,sfxVolume:1,uiVolume:.8,ambientVolume:.65,musicVolume:.6,audioSpatial:'hrtf',audioRange:'full',showFps:true};
 const store={get(k){try{return localStorage.getItem(k);}catch{return null;}},put(k,v){try{localStorage.setItem(k,v);}catch{}}};
 let settings;try{const v2=store.get('faultline-settings-v2'),s=JSON.parse(v2||store.get('faultline-settings')||'{}');if(!v2){delete s.quality;delete s.sensitivity;}settings={...defaults,...s,keys:{...initial(),...s.keys},touchLayout:{...(s.touchLayout||{})}};if(!v2){for(const k of Object.keys(defs))if(k!=='slide'&&settings.keys[k]==='KeyX')settings.keys[k]=['AltLeft','KeyB','KeyN','KeyJ'].find(v=>!Object.values(settings.keys).includes(v))??settings.keys[k];settings.keys.slide='KeyX';}}catch{settings={...defaults,keys:initial(),touchLayout:{}};}
 function save(){store.put('faultline-settings-v2',JSON.stringify(settings));}
-const BUILD='2026.12.20.1710';{const b=$('build');if(b)b.textContent=`版本 v${BUILD}`;}
+const BUILD='2026.12.20.2400';{const b=$('build');if(b)b.textContent=`版本 v${BUILD}`;}
 function keyName(k){if(!k)return '—';return ({Space:'空格',ShiftLeft:'左 Shift',ShiftRight:'右 Shift',ControlLeft:'左 Ctrl',ControlRight:'右 Ctrl',Escape:'Esc',Mouse0:'鼠标左键',Mouse1:'鼠标中键',Mouse2:'鼠标右键',Mouse3:'鼠标侧键 1',Mouse4:'鼠标侧键 2'}[k]??k.replace(/^Key|^Digit/,''));}
 let view=null;try{view=new View($('world'));view.quality(settings.quality);}catch(e){console.error(e);status('此浏览器无法创建 WebGL 2 场景，请启用硬件加速或使用支持 WebGL 2 的桌面浏览器。',true);for(const b of ['solo','create'])$(b).disabled=true;$('joinForm').querySelector('button').disabled=true;}
 function status(s,error=false){set('lobbyStatus',s);$('lobbyStatus').classList.toggle('error',error);}
@@ -30,7 +37,7 @@ const canvas=$('world');
 const coarse=typeof matchMedia==='function'&&(matchMedia('(pointer:coarse)').matches||(navigator.maxTouchPoints>0&&!matchMedia('(any-pointer:fine)').matches));
 let touchMode=!!coarse,lastTouchAt=-1e9,editing=false,dragBtn=null,dragPtr=null,dragOX=0,dragOY=0;
 const touchInput={fire:false,ads:false,crouch:false,prone:false},joy={x:0,z:0,mag:0,sprint:false,id:null,cx:0,cy:0,r:52},heldTouch=new Map(),lookPtrs=new Map();
-function canPlay(){return !!state&&!editing&&$('menu').hidden&&$('capture').hidden&&$('finish').hidden&&!me?.down&&!me?.dead&&(touchMode||document.pointerLockElement===canvas||freeLook);}
+function canPlay(){return !!state&&!editing&&$('menu').hidden&&$('capture').hidden&&$('finish').hidden&&$('gm').hidden&&!me?.down&&!me?.dead&&(touchMode||document.pointerLockElement===canvas||freeLook);}
 function held(k){return pressed.has(settings.keys[k]);}
 function input(){
  if(!canPlay())return {x:0,z:0,sprint:false,crouch:false,prone:false,fire:false,ads:false};
@@ -47,7 +54,7 @@ function transmit(m){if(local){command(local,local.players.solo,m);}else if(sock
 function act(a,v){if(online&&['jump','slide'].includes(a))pending[a]=true;transmit({t:'act',a,v});}
 function teamChoice(){return $('teamChoice').value==='red'?'red':'blue';}
 function captureCopy(){return touchMode?(online?'将房间码发给队友。点击进入后使用触屏操作；中途加入的队友会从检查点进场。':'点击进入后使用触屏操作：左摇杆移动，右侧滑动转向；点瞄准键开镜，再点一次关闭；横屏游玩，全部键位可在设置中自定义。'):(online?'将房间码发给队友。点击后使用鼠标瞄准；中途加入的队友会从检查点进场。':'点击进入后使用鼠标瞄准，按 Esc 或自定义暂停键打开菜单。');}
-function enter(){hide('lobby',true);hide('hud',false);if($('menu').hidden&&$('finish').hidden)hide('capture',false);set('captureTitle',online?`行动房间 ${state.code}`:'进入战斗');set('captureText',captureCopy());syncTouch();}
+function enter(){hide('lobby',true);hide('hud',false);if($('menu').hidden&&$('finish').hidden&&$('gm').hidden)hide('capture',false);set('captureTitle',online?`行动房间 ${state.code}`:'进入战斗');set('captureText',captureCopy());syncTouch();}
 $('solo').onclick=()=>{if(!view||!accountName)return;enterLandscape();stopReconnect();cancelConnection();online=false;local=makeRoom('单人训练',true);addPlayer(local,'solo',accountName);receive(snapshot(local,'solo'));audioBoot();lock();};
 const duelPick=$('duelMapChoice'),playTabs=[...$('playPick').querySelectorAll('button[data-play]')];
 const roomListEl=$('roomList');let roomSig='',roomsBusy=false,roomsCache=[];
@@ -58,7 +65,7 @@ function syncPlay(announce=false){
  for(const b of playTabs)b.setAttribute('aria-pressed',String(b.dataset.play===p));
  hide('soloPane',online);hide('onlinePane',!online);hide('joinForm',!online);hide('roomPanel',!online);
  hide('duelMapRow',!duel);
- set('playHint',p==='solo'?'单人战役：离线游玩五座战区，不需要房间码，也不分队伍。':duel?'单挑 1V1：创建者选地图，双方必须分属苍蓝队与赤红队，先阵亡 10 次者负。':'合作房间：1–4 人联机闯关，可选队伍；同队可救援，不同队可互相伤害。');
+ set('playHint',p==='solo'?`单人战役：离线游玩 ${STAGES.length} 座战区，不需要房间码，也不分队伍。`:duel?'单挑 1V1：创建者选地图，双方必须分属苍蓝队与赤红队，先阵亡 10 次者负。':'合作房间：1–4 人联机闯关，可选队伍；同队可救援，不同队可互相伤害。');
  if(online){
   const cfg=DUEL_MAPS[duelMapId(duelPick.value)],span=$('create').querySelector('span'),small=$('create').querySelector('small');
   span.textContent=duel?'创建单挑房间':'创建合作房间';
@@ -183,8 +190,8 @@ async function joinRoom(raw,info){
 }
 $('refreshRooms').onclick=()=>{roomSig='';refreshRooms();};
 setInterval(()=>{if(accountName&&!state&&!connecting&&!document.hidden&&$('lobby').hidden===false&&$('menu').hidden)refreshRooms();},3000);
-function leave(close=true){if(close){stopReconnect();cancelConnection();}releaseLock();local=null;state=null;me=null;online=false;lookInitialized=false;lastStage=null;lastEvent=0;lastAuthor=null;pred=null;freeLook=false;finishMode='';clearInput();for(const id of ['capture','menu','finish','hud'])hide(id,true);hide('lobby',false);hide('vignette',false);$('flash').classList.remove('on');status('支持键位自定义 · 第一 / 第三人称');if(view){view.setWorld(0);}syncTouch();roomSig='';refreshRooms();}
-function shouldLock(){return !!state&&!touchMode&&lockWanted&&!freeLook&&!altHeld&&$('menu').hidden&&$('finish').hidden&&document.pointerLockElement!==canvas;}
+function leave(close=true){if(close){stopReconnect();cancelConnection();}releaseLock();local=null;state=null;me=null;online=false;lookInitialized=false;lastStage=null;lastEvent=0;lastAuthor=null;pred=null;freeLook=false;finishMode='';clearInput();for(const id of ['capture','menu','finish','gm','hud'])hide(id,true);hide('lobby',false);hide('vignette',false);$('flash').classList.remove('on');status('支持键位自定义 · 第一 / 第三人称');if(view){view.setWorld(0);}syncTouch();roomSig='';refreshRooms();}
+function shouldLock(){return !!state&&!touchMode&&lockWanted&&!freeLook&&!altHeld&&$('menu').hidden&&$('finish').hidden&&$('gm').hidden&&document.pointerLockElement!==canvas;}
 function lock(){audioBoot();if(!state)return;if(touchMode){lockWanted=false;hide('capture',true);enterLandscape();syncTouch();return;}if(!canvas.requestPointerLock){freeLook=true;lockWanted=false;toast('当前环境使用按住鼠标右键拖动瞄准');return;}lockWanted=true;hide('capture',true);lockFails=0;clearTimeout(lockRetry);lockRetry=0;if(document.pointerLockElement===canvas){lockPending=false;return;}requestLock();}
 function requestLock(){
  if(!shouldLock()||lockPending)return;
@@ -205,7 +212,7 @@ function lockLost(){
  clearTimeout(lockRetry);lockRetry=setTimeout(()=>{lockRetry=0;if(shouldLock())requestLock();},delay);
 }
 function showCapturePrompt(){
- if(!state||!$('menu').hidden||!$('finish').hidden)return;
+ if(!state||!$('menu').hidden||!$('finish').hidden||!$('gm').hidden)return;
  hide('capture',false);set('captureTitle','重新捕获鼠标');set('captureText','鼠标尚未锁定。点击“进入战斗”，或按任意移动键 / 点击画面重新捕获鼠标。');syncTouch();
 }
 function releaseLock(){lockWanted=false;lockPending=false;lockFails=0;lockReq++;clearTimeout(lockRetry);lockRetry=0;clearTimeout(lockWatch);lockWatch=0;if(document.pointerLockElement)document.exitPointerLock?.();}
@@ -219,7 +226,7 @@ document.addEventListener('pointerlockchange',()=>{
  clearInput();
  if(!state)return;
  if(altHeld){lockPending=false;return;}
- if(!$('menu').hidden||!$('finish').hidden){lockPending=false;return;}
+ if(!$('menu').hidden||!$('finish').hidden||!$('gm').hidden){lockPending=false;return;}
  if(lockPending)return;
  openMenu('pause');
 });
@@ -230,7 +237,7 @@ function switchTab(n){menuTab=n;listening='';for(const id of ['Pause','Settings'
 $('tabs').onclick=e=>{if(e.target.dataset.tab)switchTab(e.target.dataset.tab);};$('resume').onclick=closeMenu;$('closePanel').onclick=closeMenu;$('leave').onclick=()=>leave();$('finishLeave').onclick=()=>leave();$('lobbySettings').onclick=()=>openMenu('settings');$('vote').onclick=()=>act('pause');$('respec').onclick=()=>act('respec');
 $('copy').onclick=async()=>{if(!state)return;const url=new URL(location.href);url.searchParams.set('room',state.code);try{await navigator.clipboard.writeText(url.href);set('menuInfo','已复制邀请链接；对方也可手动输入房间码。');}catch{set('menuInfo',`复制不可用。分享本机服务地址和房间码：${state.code}`);}};
 $('finishAction').onclick=()=>{if(finishMode){act(finishMode==='won'?'new':'retry');clearInput();hide('finish',true);hide('capture',false);set('captureTitle','准备继续行动');lock();}};
-function menuUI(){if(!me||menuTab!=='pause')return;const duel=isDuel(),opp=duel?state.players.find(p=>p.id!==me.id&&p.team!==me.team):null;set('vote',me.vote?'取消暂停投票':'检查点暂停投票');set('menuInfo',online?`房间 ${state.code} · ${state.players.length}/${duel?2:4} 人 · ${duel?`单挑 · 对手阵亡 ${opp?.deaths??0}/${DUEL.deaths}`:state.paused?'已暂停':'运行中'}`:`${duel?DUEL_MAPS[duelMapId(state.duelMap)].name:STAGES[state.stage].name} · ${duel?`阵亡 ${me.deaths??0}/${DUEL.deaths}`:`${state.elites}/5 精英已击破`}`);}
+function menuUI(){if(!me||menuTab!=='pause')return;const duel=isDuel(),opp=duel?state.players.find(p=>p.id!==me.id&&p.team!==me.team):null;set('vote',me.vote?'取消暂停投票':'检查点暂停投票');set('menuInfo',online?`房间 ${state.code} · ${state.players.length}/${duel?2:4} 人 · ${duel?`单挑 · 对手阵亡 ${opp?.deaths??0}/${DUEL.deaths}`:state.paused?'已暂停':'运行中'}`:`${duel?DUEL_MAPS[duelMapId(state.duelMap)].name:STAGES[state.stage].name} · ${duel?`阵亡 ${me.deaths??0}/${DUEL.deaths}`:`${state.elites}/${STAGES[state.stage].elites.length} 精英已击破`}`);}
 function keyUI(){const g=$('keybinds');g.replaceChildren();for(const [k,s] of Object.entries(defs)){const p=document.createElement('div'),l=document.createElement('span'),b=document.createElement('button');l.textContent=s[0];b.textContent=listening===k?'按键…':keyName(settings.keys[k]);b.classList.toggle('listening',listening===k);b.onclick=()=>{listening=k;set('keyFeedback','按任意键或一枚鼠标按键；若与其他操作冲突，将互换键位。');keyUI();};p.append(l,b);g.append(p);}controls();}
 function bind(code){const a=listening;if(!a)return;if(code==='Escape'&&a!=='pause'){listening='';set('keyFeedback','已取消；Esc 始终保留为退出与暂停。');keyUI();return;}
  const b=Object.keys(defs).find(k=>k!==a&&settings.keys[k]===code);if(b)settings.keys[b]=settings.keys[a];settings.keys[a]=code;listening='';save();set('keyFeedback',b?`与「${defs[b][0]}」互换了键位。`:`「${defs[a][0]}」已绑定至 ${keyName(code)}。`);keyUI();}
@@ -240,6 +247,23 @@ for(const id of ['quality','sprintMode','crouchMode','adsMode','sensitivity',...
 const fpsPick=$('showFps');
 function applyFps(){settings.showFps=settings.showFps!==false;if(fpsPick)fpsPick.value=settings.showFps?'on':'off';const el=$('fps');if(el)el.hidden=!settings.showFps;}
 if(fpsPick)fpsPick.onchange=()=>{settings.showFps=fpsPick.value==='on';save();applyFps();};applyFps();
+const fpsEl=$('fps'),gmStage=$('gmStage');let gmTapAt=0;
+for(const [i,c] of STAGES.entries())gmStage.add(new Option(`${String(i+1).padStart(2,'0')} · ${c.name}`,String(i)));
+function gmUI(){
+ if(!state)return;const duel=isDuel();
+ set('gmHint',duel?'单挑模式不支持切换关卡。':`战役模式 · ${online?'联机房间':'单人'} · 当前第 ${state.stage+1} / ${STAGES.length} 战区。切换后本房间所有玩家一起进入该战区。`);
+ gmStage.value=String(state.stage);gmStage.disabled=duel;$('gmApply').disabled=duel||!view;set('gmInfo','');
+}
+function openGM(){
+ if(!state||!$('gm').hidden||!$('menu').hidden||!$('finish').hidden||!$('capture').hidden)return;
+ gmUI();hide('gm',false);clearInput();syncTouch();if(document.pointerLockElement)document.exitPointerLock();
+}
+function closeGM(){
+ if($('gm').hidden)return;hide('gm',true);clearInput();if(state&&document.pointerLockElement!==canvas)lock();syncTouch();
+}
+fpsEl.addEventListener('pointerup',e=>{e.stopPropagation();const now=performance.now();if(now-gmTapAt<420){gmTapAt=0;openGM();}else gmTapAt=now;});
+$('gmApply').onclick=()=>{const n=Number(gmStage.value);if(!state||isDuel()||!Number.isInteger(n)||n<0||n>=STAGES.length)return;act('gmStage',n);closeGM();};
+$('gmClose').onclick=closeGM;
 const stylePick=$('characterStyle');
 function applyCharacterStyle(){
  const style=resolveCharacterStyle(settings.characterStyle,settings.characterStyleExplicit===true);
@@ -250,9 +274,11 @@ function applyCharacterStyle(){
 }
 stylePick.onchange=()=>{settings.characterStyleExplicit=true;settings.characterStyle=stylePick.value;applyCharacterStyle();save();};applyCharacterStyle();
 $('resetKeys').onclick=()=>{settings.keys=initial();listening='';save();keyUI();set('keyFeedback','已恢复默认键位。');};
-function talentUI(){if(!me||menuTab!=='talent')return;const sig=[me.points,me.level,...me.build,state.paused].join();if($('talents').dataset.sig===sig)return;$('talents').dataset.sig=sig;set('talentInfo',`等级 ${me.level} · 可分配天赋点 ${me.points} · 击败怪物获得经验。`);const g=$('talents');g.replaceChildren();const text=['滑铲拔枪恢复更快；滑铲挥刀增伤。','命中头部或核心时，弱点伤害更高。','生命上限 +3、护甲上限 +7，并提升血包回复。'];for(let i=0;i<3;i++){const b=document.createElement('button'),s=document.createElement('strong'),p=document.createElement('small');s.textContent=`${TALENTS[i]} · ${me.build[i]}`;p.textContent=text[i];b.append(s,p);b.disabled=!me.points;b.onclick=()=>{if(local?.paused){act('pause');act('talent',i);act('pause');receive(snapshot(local,'solo'));}else act('talent',i);};g.append(b);}}
+function talentUI(){if(!me||menuTab!=='talent')return;const sig=[me.points,me.level,...me.build,state.paused].join();if($('talents').dataset.sig===sig)return;$('talents').dataset.sig=sig;set('talentInfo',`等级 ${me.level} · 可分配天赋点 ${me.points} · 击败怪物获得经验。`);const g=$('talents');g.replaceChildren();const text=['滑铲拔枪恢复更快；滑铲挥刀增伤。','命中头部或核心时，弱点伤害更高。','生命上限 +3、护甲上限 +7，并提升血包回复。'];for(let i=0;i<3;i++){const b=document.createElement('button'),s=document.createElement('strong'),p=document.createElement('small');s.textContent=`${TALENTS[i]} · ${me.build[i]}`;p.textContent=text[i];b.append(s,p);const ti=fiIcon(['assault','precision','guard'][i],'fi-md fi-cyan');if(ti)b.prepend(ti);b.disabled=!me.points;b.onclick=()=>{if(local?.paused){act('pause');act('talent',i);act('pause');receive(snapshot(local,'solo'));}else act('talent',i);};g.append(b);}}
 $('respec').onclick=()=>{if(local?.paused){act('pause');act('respec');act('pause');receive(snapshot(local,'solo'));}else act('respec');};
-function intelUI(){if(!state)return;const duel=isDuel(),s=activeMap(state);set('intelGoal',s.goal);const g=$('intelList');g.replaceChildren();for(const [n,,d] of s.elites){const row=document.createElement('div'),a=document.createElement('strong'),b=document.createElement('span');a.textContent=n;b.textContent=d;row.append(a,b);g.append(row);}set('intelRoute',duel?`战场布局：${s.route} 每 60 秒随机空投医疗包与护甲。`:`地下：${s.floors[0]}　地面：${s.floors[1]}　上层：${s.floors[2]}。两侧楼梯连接楼层，出口位于上层北侧。`);drawBigMap();}
+function intelUI(){if(!state)return;const duel=isDuel(),s=activeMap(state);set('intelGoal',s.goal);const g=$('intelList');g.replaceChildren();for(const [n,,d] of s.elites){const row=document.createElement('div'),a=document.createElement('strong'),b=document.createElement('span');a.textContent=n;b.textContent=d;row.append(a,b);g.append(row);}const t=activeTopo();
+ set('intelRoute',duel?`战场布局：${s.route} 每 60 秒随机空投医疗包与护甲。`:t.key==='hall'?`地下：${s.floors[0]}　地面：${s.floors[1]}　上层：${s.floors[2]}。两侧楼梯连接楼层，出口位于上层北侧。`:`${floorNames(s,t).map((n,i)=>`第 ${i+1} 层：${n}`).join('　')}。${intelRouteText(t)}`);
+ drawBigMap();}
 function controls(){const k=settings.keys;set('controls',`${keyName(k.slide)} 滑铲　${keyName(k.unstuck)} 脱困　${keyName(k.view)} 视角　${keyName(k.intel)} 地图　${keyName(k.talent)} 升级　${keyName(k.nade)} 手雷　${keyName(k.molotov)} 燃烧　${keyName(k.flash)} 闪光`);}
 function sendInput(i=input()){transmit({t:'input',...i,yaw:look.yaw,pitch:look.pitch,seq:++seq});}
 function cancelThrow(){if(!me?.armed)return;sound('ui');act('throwable',-1);lastArc=null;}
@@ -268,9 +294,9 @@ function engage(k){if(editing){if(k==='pause')stopEditTouch();return;}if(k==='pa
 }
 const keyAction=code=>Object.keys(defs).find(k=>settings.keys[k]===code);
 window.addEventListener('keydown',e=>{if(e.code!=='F10')return;e.preventDefault();const text=JSON.stringify(window.__lookReport());(navigator.clipboard?.writeText(text)||Promise.reject()).then(()=>toast('诊断已复制（异常 '+text.length+' 字节），粘贴给 WorkBuddy'),()=>{window.__lookText=text;toast('复制失败，诊断已存到 window.__lookText');});},true);
-document.addEventListener('keydown',e=>{if(listening){e.preventDefault();if(!e.repeat)bind(e.code);return;}if(editing){if(!e.repeat&&e.code==='Escape'){e.preventDefault();stopEditTouch();}return;}if(!state&&e.code==='Escape'&&!$('menu').hidden){closeMenu();return;}if(!state)return;if(!['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)){const k=e.code==='Escape'?'pause':keyAction(e.code);if(k){e.preventDefault();pressed.add(e.code);if(!e.repeat)engage(k);}}});
+document.addEventListener('keydown',e=>{if(listening){e.preventDefault();if(!e.repeat)bind(e.code);return;}if(editing){if(!e.repeat&&e.code==='Escape'){e.preventDefault();stopEditTouch();}return;}if(!state&&e.code==='Escape'&&!$('menu').hidden){closeMenu();return;}if(!state)return;if(!$('gm').hidden){if(e.code==='Escape'){e.preventDefault();closeGM();}return;}if(!['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)){const k=e.code==='Escape'?'pause':keyAction(e.code);if(k){e.preventDefault();pressed.add(e.code);if(!e.repeat)engage(k);}}});
 document.addEventListener('keyup',e=>pressed.delete(e.code));window.addEventListener('blur',clearInput);
-window.addEventListener('keyup',e=>{if(e.code!=='AltLeft'&&e.code!=='AltRight'||!altHeld)return;altHeld=false;if(!state||touchMode||listening||editing||!$('menu').hidden||!$('finish').hidden)return;e.preventDefault();if(document.pointerLockElement!==canvas)lock();},true);
+window.addEventListener('keyup',e=>{if(e.code!=='AltLeft'&&e.code!=='AltRight'||!altHeld)return;altHeld=false;if(!state||touchMode||listening||editing||!$('menu').hidden||!$('finish').hidden||!$('gm').hidden)return;e.preventDefault();if(document.pointerLockElement!==canvas)lock();},true);
 document.addEventListener('mousedown',e=>{if(performance.now()-lastTouchAt<700)return;if(listening){e.preventDefault();bind(`Mouse${e.button}`);return;}if(!state||!canPlay())return;e.preventDefault();if(e.button===2&&me?.armed){cancelThrow();return;}const code=`Mouse${e.button}`;pressed.add(code);if(e.button===2)aimHold=true;const k=keyAction(code);if(k)engage(k);});
 document.addEventListener('mouseup',e=>{pressed.delete(`Mouse${e.button}`);if(e.button===2)aimHold=false;});document.addEventListener('contextmenu',e=>e.preventDefault(),true);document.addEventListener('selectstart',e=>{if(!e.target?.closest?.('input,textarea'))e.preventDefault();});document.addEventListener('dragstart',e=>e.preventDefault());
 let lookSkip=0,lookWarnAt=0,lockRaw=false;const lookDrops=[];
@@ -304,7 +330,13 @@ document.addEventListener('mousemove',e=>{if(performance.now()-lastTouchAt<700)r
  const a=input().ads?.59:1;look.yaw=(look.yaw-mx*.00213*settings.sensitivity*a)%(2*Math.PI);look.pitch=clamp(look.pitch-my*.00213*settings.sensitivity*a,-1.49,1.49);});
 function toast(t){set('toast',t);$('toast').classList.add('on');toastUntil=performance.now()+2250;}
 function bar(id,a,b){$(id).style.width=`${clamp(a/(b||1)*100,0,100).toFixed(1)}%`;}
-function audioZone(){if(!state)return 'hall';const style=state.mode==='duel'?(DUEL_MAPS[duelMapId(state.duelMap)]||{}).style:STAGES[state.stage]?.style;return style==='water'?'underground':['forge','core','mirror'].includes(style)?'forge':style==='duel'?'outdoor':'hall';}
+const ZONE_KEYS=['hall','forge','underground','outdoor'],MAT_KEYS=['concrete','metal','water','sand'];
+function audioZone(){if(!state)return 'hall';
+ // 单挑沿用原有两图语义；战役优先读三十关元数据的 zone，未知值退回旧 style 推断。
+ if(state.mode==='duel')return (DUEL_MAPS[duelMapId(state.duelMap)]||{}).style==='relay'?'hall':'outdoor';
+ const zone=STAGES[state.stage]?.zone;if(ZONE_KEYS.includes(zone))return zone;
+ const style=STAGES[state.stage]?.style;
+ return style==='water'?'underground':['forge','core','mirror'].includes(style)?'forge':style==='duel'||style==='outdoor'?'outdoor':'hall';}
 function audioBoot(){audio.boot();applyAudio();audio.setListener(pred??me,look.yaw);audio.setZone(audioZone());audio.loadLibrary();}
 function sound(kind,opt={}){audio.play(kind,opt);}
 // 视线遮挡：从听者耳位到声源做一次世界射线，命中实体掩体即判定为阻隔（低通+音量+湿声联动）
@@ -342,7 +374,7 @@ function eventSound(e,s){
 function receive(s){
  const first=!state, prior=state, oldMe=me;state=s;me=s.players.find(x=>x.id===s.you);if(!me)return;
  const key=mapKey(s),stageChanged=first||lastStage!==key,restarted=prior&&(prior.retry&&!s.retry||prior.won&&!s.won);
- if(stageChanged||restarted){view?.setWorld(key);lastStage=key;lookInitialized=false;pred=null;lastAuthor=null;$('talents').dataset.sig='';controlStage();if(menuTab==='intel')intelUI();stepTrack.clear();audio.setZone(audioZone());}
+ if(stageChanged||restarted){view?.setWorld(key);lastStage=key;lookInitialized=false;pred=null;lastAuthor=null;$('talents').dataset.sig='';controlStage();syncMapMetrics();if(menuTab==='intel')intelUI();stepTrack.clear();audio.setZone(audioZone());}
  if(!lookInitialized){look={yaw:me.yaw,pitch:me.pitch};lookInitialized=true;}
  if(online){const current=performance.now(),d=pred?Math.hypot(pred.x-me.x,pred.y-me.y,pred.z-me.z):Infinity;if(!pred||d>2.5||me.dead||me.down||oldMe?.teleport!==me.teleport){pred={x:me.x,y:me.y,z:me.z,yaw:look.yaw,stance:me.stance,energy:me.energy,grounded:true};}else if(lastAuthor){const f=Math.min(.38,Math.max(.105,(current-lastRecon)*.004));pred.x+=(me.x-pred.x)*f;pred.z+=(me.z-pred.z)*f;if(Math.abs(me.y-pred.y)>.23)pred.y+=(me.y-pred.y)*.28; } lastAuthor=me;lastRecon=current;}
  if(first){lastEvent=s.ev.reduce((a,e)=>Math.max(a,e.id),0);enter();sound('stage');}
@@ -353,96 +385,204 @@ function receive(s){
   if(e.type==='disarm'&&e.from===me.id)toast(`已取消投掷 · 收回${NADES[e.i]?.name??'投掷物'}`);
   if(e.type==='flash'&&(me.blindUntil??0)>s.time)toast('被闪光弹致盲');
   if(e.type==='boom'&&e.inHand&&e.owner===me.id)toast('手雷未及时投出，在手中爆炸');
-  if(e.type==='hit'){set('hitNumber',e.weak?`${e.n} 弱点`:e.n);$('cross').classList.add('hit');hitUntil=performance.now()+340;}
+  if(e.type==='hit'){set('hitNumber',e.weak?`${e.n} 弱点`:e.n);$('cross').classList.add('hit');hitUntil=performance.now()+340;const hi=fiRole('hit');if(hi&&hi.style.opacity!=='1')hi.style.opacity='1';}
   if(e.type==='hurt'){flashUntil=performance.now()+150;$('flash').classList.add('on');}
   if(e.type==='death'&&e.elite)toast(`已击破 · ${e.name}`);}
  if(oldMe&&!oldMe.reload&&me.reload>0)sound('reload',{dur:(WEAPONS[me.weapon]?.reload||1.05)*.86});
  remoteFootsteps(s);
- const mode=s.won?'won':s.retry?'retry':'';if(mode!==finishMode){finishMode=mode;if(mode){sound(mode==='won'?'victory':'defeat');clearInput();hide('menu',true);menuTab='';hide('capture',true);hide('finish',false);releaseLock();const duelMode=s.mode==='duel',opp=duelMode?s.players.find(p=>p.id!==me.id&&p.team!==me.team):null,won=s.duelWinner===me.team;
-  set('finishKicker',mode==='won'?(duelMode?'单挑结算 / 1V1':'行动完成 / 05'):'行动失败 / 检查点');
+ const mode=s.won?'won':s.retry?'retry':'';if(mode!==finishMode){finishMode=mode;if(mode){sound(mode==='won'?'victory':'defeat');clearInput();hide('menu',true);menuTab='';hide('gm',true);hide('capture',true);hide('finish',false);releaseLock();const duelMode=s.mode==='duel',opp=duelMode?s.players.find(p=>p.id!==me.id&&p.team!==me.team):null,won=s.duelWinner===me.team;
+  set('finishKicker',mode==='won'?(duelMode?'单挑结算 / 1V1':`行动完成 / ${String(STAGES.length).padStart(2,'0')}`):'行动失败 / 检查点');
   set('finishTitle',mode==='won'?(duelMode?(won?'单挑胜利':'单挑落败'):'撤离成功'):'失去战斗能力');
-  set('finishText',duelMode?`对手阵亡 ${opp?.deaths??DUEL.deaths} 次 · 你阵亡 ${me.deaths??0} 次。${won?'漂亮，再来一局？':'再接再厉，再来一局？'}`:mode==='won'?`五个战区全部清除。等级 ${me.level}，累计击破 ${me.kills} 个目标。`:s.boss?'重试首领，保留本轮成长，不重打五只精英。':'重试当前战区，保留已经取得的等级与装备改件。');
+  set('finishText',duelMode?`对手阵亡 ${opp?.deaths??DUEL.deaths} 次 · 你阵亡 ${me.deaths??0} 次。${won?'漂亮，再来一局？':'再接再厉，再来一局？'}`:mode==='won'?`${STAGES.length} 个战区全部清除。等级 ${me.level}，累计击破 ${me.kills} 个目标。`:s.boss?`重试首领，保留本轮成长，不重打 ${STAGES[state.stage]?.elites.length??5} 只精英。`:'重试当前战区，保留已经取得的等级与装备改件。');
   set('finishAction',mode==='won'?(duelMode?'再来一局':'开始新行动'):'重试检查点');}else hide('finish',true);syncTouch();}
  if(oldMe?.down&&!me.down&&!me.dead)toast('已恢复战斗能力');if(menuTab==='talent')talentUI();if(menuTab==='pause')menuUI();
 }
 function isDuel(){return state?.mode==='duel';}
 function activeMap(s){return s.mode==='duel'?DUEL_MAPS[duelMapId(s.duelMap)]:STAGES[s.stage];}
-function controlStage(){if(!state)return;const c=activeMap(state);set('missionIndex',isDuel()?'单挑模式 / 1V1':`战区 ${String(state.stage+1).padStart(2,'0')} / 05 `);set('missionName',c.name);set('missionGoal',c.goal);controls();}
+function controlStage(){if(!state)return;const c=activeMap(state);set('missionIndex',isDuel()?'单挑模式 / 1V1':`战区 ${String(state.stage+1).padStart(2,'0')} / ${String(STAGES.length).padStart(2,'0')} `);set('missionName',c.name);set('missionGoal',c.goal);controls();}
+// —— 关卡拓扑派生：客户端只拿服务器 snapshot 与 STAGES，读不到 makeWorld 返回的 world.topo，
+// 因此用 blueprintOf(state.stage) 还原同一份契约；第 1 关（legacy 骨架，BLUEPRINTS[0]=null）与 duel
+// 一律回退 hall 契约 {hx:24,hz:26,levels:3,floorH:4,site:'indoor'}，保证旧场地比例系数恒为 1。
+// 蓝图不携带 floorH，world.topo.floorH 恒为 4，这里按相同契约派生；阈值一律按 floorH/4 缩放。
+const HALL_TOPO=Object.freeze({key:'hall',site:'indoor',shape:'rect',hx:24,hz:26,levels:3,floorH:4,spawn:null,exit:null,name:''});
+function activeTopo(){
+ const bp=state&&state.stage!==0&&!isDuel()?blueprintOf(state.stage):null;
+ if(!bp||!Number.isFinite(bp.hx)||!Number.isFinite(bp.hz))return {...HALL_TOPO};
+ const floorH=Number.isFinite(bp.floorH)&&bp.floorH>0?bp.floorH:HALL_TOPO.floorH;
+ return {key:bp.key,site:bp.site,shape:bp.shape,hx:bp.hx,hz:bp.hz,levels:clamp(bp.levels|0,1,8),floorH,spawn:bp.spawn??null,exit:bp.exit??null,name:bp.name||''};
+}
+// 楼层名按 levels 取值并回退到 cfg.floors（STAGES / DUEL_MAPS 既有 3 段命名）；层数超出命名表时补「第 N 层」。
+function floorNames(cfg,t=activeTopo()){
+ const base=Array.isArray(cfg?.floors)?cfg.floors.filter(s=>typeof s==='string'&&s):[];
+ const n=Math.max(1,t.levels|0);
+ if(n===1)return [base[1]||base[0]||'地面'];
+ return Array.from({length:n},(_,i)=>base[i]||`第 ${i+1} 层`);
+}
+function mapLevel(t,y,duel){return duel?0:clamp(Math.floor((y+.75*t.floorH/4)/t.floorH),0,t.levels-1);}
+// 情报页路线：按 site/levels 与蓝图出口坐标描述，单层室外不提楼梯，道路型提纵深主路。
+function intelRouteText(t){
+ const e=t.exit,ex=Array.isArray(e)?e[0]:(e?.x??0),ez=Array.isArray(e)?e[1]:(e?.z??-1),ef=Array.isArray(e)?e[2]:(e?.f??e?.level??0);
+ const side=Math.abs(ex)>Math.abs(ez)?(ex<0?'西侧':'东侧'):(ez<0?'北侧':'南侧');
+ const where=`${side}${Number.isInteger(ef)&&ef>0?`第 ${ef+1} 层`:'地面层'}`;
+ const shape=t.site==='road'?'纵深主路贯穿场地，':t.site==='indoor'?'室内主楼分层贯通，':t.site==='arena'?'方形场地与角楼分布，':'室外场地与独立小楼分布，';
+ const stairs=t.levels>1?(t.site==='indoor'?`两侧楼梯连接 ${t.levels} 层主楼，`:`楼梯连接局部 ${t.levels} 层小楼，`):'';
+ return `${shape}${stairs}出口位于${where}。`;
+}
 const mmCanvas=$('mm'),mmx=mmCanvas?.getContext('2d'),MM={w:176,h:190,sx:48.8,sz:52.8,x0:-24.4,z0:-26.4},mmKinds={health:'#78f6a6',ammo:'#f9bc62',armor:'#71dfff'},mmColor={wall:'#8a6f4e',crate:'#b7854f',steel:'#66787d',pillar:'#8c8f91',pipe:'#5b7a7c',mirror:'#8678aa',cart:'#566d73',panel:'#5b6c70',sand:'#9c8b58',rail:'#6f7074'};
 const relayMapColor={wall:'#4b627c',panel:'#647f99',steel:'#83a0b4'};
 let mmBg=null,mmKey='',bigBg=null,bigKey='';
 const BM={w:320,h:346};
-function buildFloorCanvas(level,W,H){
+// 坐标域按拓扑 hx/hz 派生；画布宽高按长宽比自适应，缩放系数以 hall 契约为 1（第 1 关 / duel 得原尺寸），
+// 并夹在既有像素预算内（小地图桌面 176×190 / 触屏 84×90，战术地图 320×346），不撑大 HUD 容器。
+function mapDims(W0,H0,t){
+ const sx=2*(t.hx+.4),sz=2*(t.hz+.4),kw=W0/(2*(HALL_TOPO.hx+.4)),kh=H0/(2*(HALL_TOPO.hz+.4));
+ let w=sx*kw,h=sz*kh;const f=Math.min(1,W0/w,H0/h);w*=f;h*=f;
+ return {w:Math.round(w),h:Math.round(h),sx,sz,x0:-t.hx-.4,z0:-t.hz-.4};
+}
+function syncMapMetrics(){
+ const t=activeTopo(),touch=!!(touchMode&&document.body?.classList.contains('touch'));
+ Object.assign(MM,mapDims(touch?84:176,touch?90:190,t));
+ Object.assign(BM,mapDims(320,346,t));
+ if(mmCanvas){
+  mmCanvas.width=MM.w*2;mmCanvas.height=MM.h*2;
+  mmCanvas.style.width=`${MM.w}px`;mmCanvas.style.height=`${MM.h}px`;
+ }
+ const cv=$('bigMap');if(cv){cv.width=BM.w*2;cv.height=BM.h*2;}
+ mmKey='';bigKey='';
+}
+syncMapMetrics();
+// —— 地图识别语言：八边切角框 / 菱形识别块 / 发光条 / 扫描环 / 刻度线（纯 canvas 2D）——
+function mmPath(g,pts){g.beginPath();g.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)g.lineTo(pts[i][0],pts[i][1]);g.closePath();}
+function mmCut(g,x,y,w,h,c,fill,stroke,lw=1){
+ if(w<=0||h<=0)return;const d=Math.min(c,w*.45,h*.45);
+ mmPath(g,[[x+d,y],[x+w-d,y],[x+w,y+d],[x+w,y+h-d],[x+w-d,y+h],[x+d,y+h],[x,y+h-d],[x,y+d]]);
+ if(fill){g.fillStyle=fill;g.fill();}if(stroke){g.strokeStyle=stroke;g.lineWidth=lw;g.stroke();}
+}
+function mmDiamond(g,x,y,r,fill,stroke,lw=1){mmPath(g,[[x,y-r],[x+r,y],[x,y+r],[x-r,y]]);if(fill){g.fillStyle=fill;g.fill();}if(stroke){g.strokeStyle=stroke;g.lineWidth=lw;g.stroke();}}
+function mmScan(g,x,y,r,color,arc=Math.PI*1.55){g.save();g.strokeStyle=color;g.lineWidth=.8;g.setLineDash([2.5,3]);g.beginPath();g.arc(x,y,r,-Math.PI/2,-Math.PI/2+arc);g.stroke();g.setLineDash([]);g.restore();}
+function mmTicks(g,W,H,color){
+ g.save();g.strokeStyle=color;g.lineWidth=.7;g.beginPath();
+ for(let x=8,i=0;x<W-5;x+=12,i++){const l=i%2?2.5:5;g.moveTo(x,.5);g.lineTo(x,l);g.moveTo(x,H-.5);g.lineTo(x,H-l);}
+ for(let z=8,i=0;z<H-5;z+=12,i++){const l=i%2?2.5:5;g.moveTo(.5,z);g.lineTo(l,z);g.moveTo(W-.5,z);g.lineTo(W-l,z);}
+ g.stroke();g.restore();
+}
+// 掩体：切角八边框 + 顶/左发光条 + 中央菱形识别块，颜色仍由 mmColor / relayMapColor 的 kind 决定
+function mmCover(g,x,z,w,h,color){
+ g.save();g.globalAlpha=.32;mmCut(g,x,z,w,h,2.2,color,null);g.restore();
+ mmCut(g,x,z,w,h,2.2,null,color,.85);
+ g.save();g.strokeStyle=color;g.lineWidth=1.6;g.globalAlpha=.92;g.beginPath();
+ g.moveTo(x+2.8,z+1);g.lineTo(x+w-2.8,z+1);g.moveTo(x+1,z+2.8);g.lineTo(x+1,z+h-2.8);g.stroke();g.restore();
+ if(w>=7&&h>=7)mmDiamond(g,x+w/2,z+h/2,Math.min(2.4,w*.18,h*.18),null,color,.75);
+}
+// 识别块按种类换形状：health 十字切角框、ammo 刻度菱形、armor 盾形、exit 门形、supply 双条菱形、main/vent 扫描环、其它为单位框
+function mmBadge(g,x,z,color,s,kind){
+ g.save();g.translate(x,z);g.scale(s,s);g.shadowColor=color;g.shadowBlur=5;g.lineWidth=1.2;g.strokeStyle=color;g.fillStyle='#0b161c';
+ if(kind==='health'){
+  mmCut(g,-4.4,-4.4,8.8,8.8,2.4,'#0b161c',color,1.2);
+  g.beginPath();g.moveTo(-2.4,0);g.lineTo(2.4,0);g.moveTo(0,-2.4);g.lineTo(0,2.4);g.stroke();mmScan(g,0,0,6.6,color);
+ }else if(kind==='ammo'){
+  mmDiamond(g,0,0,5.4,'#0b161c',color,1.2);
+  for(let i=-1;i<=1;i++){g.beginPath();g.moveTo(-2.2,i*2.1);g.lineTo(2.2,i*2.1);g.stroke();}
+ }else if(kind==='armor'){
+  mmPath(g,[[-4.6,-3.2],[0,-5.2],[4.6,-3.2],[4.6,1.6],[0,5.4],[-4.6,1.6]]);g.fill();g.stroke();mmScan(g,0,0,2.6,color);
+ }else if(kind==='exit'){
+  mmCut(g,-5.2,-4.2,10.4,8.4,2.6,'#0b161c',color,1.2);
+  g.beginPath();g.moveTo(-2.6,1.4);g.lineTo(0,-1.4);g.lineTo(2.6,1.4);g.moveTo(-2.6,3.2);g.lineTo(0,.4);g.lineTo(2.6,3.2);g.stroke();
+ }else if(kind==='supply'){
+  mmDiamond(g,0,0,5.2,'#0b161c',color,1.2);
+  g.beginPath();g.moveTo(-2.4,-1);g.lineTo(2.4,-1);g.moveTo(-2.4,1);g.lineTo(2.4,1);g.stroke();
+ }else if(kind==='vent'){
+  mmCut(g,-4.8,-4.8,9.6,9.6,2.4,'#0b161c',color,1.2);mmScan(g,0,0,3.2,color);
+  for(let i=0;i<4;i++){const a=i*Math.PI/2+Math.PI/4;g.beginPath();g.moveTo(Math.cos(a)*3.7,Math.sin(a)*3.7);g.lineTo(Math.cos(a)*4.6,Math.sin(a)*4.6);g.stroke();}
+ }else if(kind==='main'){
+  mmScan(g,0,0,5.6,color);mmDiamond(g,0,0,2.8,'#0b161c',color,1.2);
+  for(let i=0;i<4;i++){const a=i*Math.PI/2;g.beginPath();g.moveTo(Math.cos(a)*6,Math.sin(a)*6);g.lineTo(Math.cos(a)*8,Math.sin(a)*8);g.stroke();}
+ }else{
+  mmCut(g,-4.4,-4.4,8.8,8.8,2.2,'#0b161c',color,1.2);mmDiamond(g,0,0,2.2,null,color,1);
+  g.beginPath();g.moveTo(-3.2,-2.9);g.lineTo(-1.6,-2.9);g.moveTo(1.6,2.9);g.lineTo(3.2,2.9);g.stroke();
+ }
+ g.restore();
+}
+// 玩家定向标记：切角箭形 + 发光边 + 虚线扫描环，替代纯三角形箭头
+function mmPlayer(g,color,s=1){
+ g.save();g.scale(s,s);g.shadowColor=color;g.shadowBlur=7;g.lineWidth=1.3;g.strokeStyle=color;g.fillStyle='#0b161c';
+ mmPath(g,[[0,-7.6],[2.6,-4.8],[5.3,5.4],[2.7,6.6],[0,2.6],[-2.7,6.6],[-5.3,5.4],[-2.6,-4.8]]);g.fill();g.stroke();
+ g.shadowBlur=0;g.globalAlpha=.9;g.beginPath();g.moveTo(0,-5.8);g.lineTo(0,1.6);g.moveTo(-3.4,4.4);g.lineTo(3.4,4.4);g.stroke();
+ g.globalAlpha=.45;mmScan(g,0,0,9.4,color);g.restore();
+}
+function mmLabel(g,text,x,z){
+ g.save();g.font='700 9px Consolas,monospace';g.textAlign='center';g.lineWidth=2.6;g.strokeStyle='rgba(7,18,24,.94)';g.strokeText(text,x,z);g.fillStyle='#e9efea';g.fillText(text,x,z);g.restore();
+}
+const mmPadColor=t=>t==='exit'?'#8fe4ff':t==='supply'?'#78f6a6':'#f9bc62';
+function buildFloorCanvas(level,W,H,t=activeTopo()){
  const cv=document.createElement('canvas');cv.width=W*2;cv.height=H*2;const g=cv.getContext('2d');g.setTransform(2,0,0,2,0,0);
+ const hs=t.floorH/4;
  const relay=view.world.cfg.style==='relay';g.fillStyle=relay?'#192a40':'#22343a';g.fillRect(0,0,W,H);
- const fy=level*4,X=x=>(x-MM.x0)/MM.sx*W,Z=z=>(z-MM.z0)/MM.sz*H;
+ g.save();g.strokeStyle='#97e4d214';g.lineWidth=.6;g.beginPath();
+ for(let x=24;x<W;x+=24){g.moveTo(x,0);g.lineTo(x,H);}for(let z=24;z<H;z+=24){g.moveTo(0,z);g.lineTo(W,z);}
+ g.stroke();g.restore();
+ const fy=level*t.floorH,X=x=>(x-MM.x0)/MM.sx*W,Z=z=>(z-MM.z0)/MM.sz*H;
  for(const b of view.world.parts){
   if(!b.solid||!partActive(b,state.m,state.destroyed))continue;
   if(['foundation','deck','step','trim'].includes(b.kind))continue;
   const hi=b.y+b.h*.5,lo=b.y-b.h*.5;
-  if(hi<=fy+.25||lo>=fy+2.4)continue;
+  if(hi<=fy+.25*hs||lo>=fy+2.4*hs)continue;
   const p=partPosition(b,state.m);
-  g.fillStyle=(relay?relayMapColor[b.kind]:null)??mmColor[b.kind]??'#4b6266';
-  const x=X(p.x-b.w*.5),z=Z(p.z-b.d*.5),w=b.w/MM.sx*W,h=b.d/MM.sz*H;
-  g.fillRect(x,z,Math.max(1,w),Math.max(1,h));
+  const color=(relay?relayMapColor[b.kind]:null)??mmColor[b.kind]??'#4b6266';
+  const x=X(p.x-b.w*.5),z=Z(p.z-b.d*.5),w=Math.max(1.5,b.w/MM.sx*W),h=Math.max(1.5,b.d/MM.sz*H);
+  mmCover(g,x,z,w,h,color);
  }
  g.strokeStyle='#97e4d244';g.lineWidth=1;g.strokeRect(.5,.5,W-1,H-1);
+ mmCut(g,3.5,3.5,W-7,H-7,7,null,'#97e4d233',.9);mmTicks(g,W,H,'#97e4d255');
+ g.save();g.globalAlpha=.55;mmScan(g,W/2,H/2,Math.min(W,H)*.22,'#97e4d244');g.restore();
+ mmDiamond(g,W/2,H/2,3,null,'#97e4d255',.9);
  return cv;
 }
-function mmBuild(level){return buildFloorCanvas(level,MM.w,MM.h);}
+function mmBuild(level,t){return buildFloorCanvas(level,MM.w,MM.h,t);}
 function drawMinimap(){
  if(!mmx||!state||!me||!view?.world)return;
- const duel=isDuel(),level=duel?0:clamp(Math.floor((me.y+.75)/4),0,2),worldKey=mapKey(state);
+ const duel=isDuel(),t=activeTopo(),level=mapLevel(t,me.y,duel),fy=level*t.floorH,hs=t.floorH/4,worldKey=mapKey(state);
  const key=`${worldKey}|${level}|${JSON.stringify(state.m)}|${Object.keys(state.destroyed).length}`;
- if(key!==mmKey||!mmBg){mmKey=key;mmBg=mmBuild(level);}
+ if(key!==mmKey||!mmBg){mmKey=key;mmBg=mmBuild(level,t);}
  mmx.setTransform(1,0,0,1,0,0);mmx.clearRect(0,0,mmCanvas.width,mmCanvas.height);mmx.drawImage(mmBg,0,0);
  mmx.setTransform(2,0,0,2,0,0);
  const X=x=>(x-MM.x0)/MM.sx*MM.w,Z=z=>(z-MM.z0)/MM.sz*MM.h;
  for(const d of state.drops){
-  if(Math.abs((d.y??0)-(level*4))>1.5)continue;
+  if(Math.abs((d.y??0)-fy)>1.5*hs)continue;
   if(d.owner&&d.owner!==me.id)continue;
-  const x=X(d.x),z=Z(d.z);
-  mmx.beginPath();mmx.arc(x,z,3.6,0,Math.PI*2);mmx.fillStyle='#0b161c';mmx.fill();
-  mmx.beginPath();mmx.arc(x,z,2.5,0,Math.PI*2);mmx.fillStyle=mmKinds[d.kind]||'#fff';mmx.fill();
+  mmBadge(mmx,X(d.x),Z(d.z),mmKinds[d.kind]||'#fff',1,d.kind);
  }
- const v=pred??me,px=X(v.x),pz=Z(v.z);
- mmx.save();mmx.translate(px,pz);mmx.rotate(-(look.yaw??me.yaw??0));
- mmx.beginPath();mmx.moveTo(0,-6);mmx.lineTo(4.2,4.6);mmx.lineTo(0,2.4);mmx.lineTo(-4.2,4.6);mmx.closePath();
- mmx.fillStyle=me.team==='red'?'#ff9a86':'#8fe4ff';mmx.fill();mmx.restore();
+ const v=pred??me;
+ mmx.save();mmx.translate(X(v.x),Z(v.z));mmx.rotate(-(look.yaw??me.yaw??0));mmPlayer(mmx,me.team==='red'?'#ff9a86':'#8fe4ff');mmx.restore();
 }
 function drawBigMap(){
  const cv=$('bigMap');if(!cv||!state||!me||!view?.world)return;
- const duel=isDuel(),info=activeMap(state),level=duel?0:clamp(Math.floor((me.y+.75)/4),0,2),worldKey=mapKey(state);
+ const duel=isDuel(),info=activeMap(state),t=activeTopo(),level=mapLevel(t,me.y,duel),worldKey=mapKey(state);
  const key=`${worldKey}|${level}|${JSON.stringify(state.m)}|${Object.keys(state.destroyed).length}`;
- if(key!==bigKey||!bigBg){bigKey=key;bigBg=buildFloorCanvas(level,BM.w,BM.h);}
+ if(key!==bigKey||!bigBg){bigKey=key;bigBg=buildFloorCanvas(level,BM.w,BM.h,t);}
  const g=cv.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);g.drawImage(bigBg,0,0);
  g.setTransform(2,0,0,2,0,0);
- const X=x=>(x-MM.x0)/MM.sx*BM.w,Z=z=>(z-MM.z0)/MM.sz*BM.h,fy=level*4;
+ const X=x=>(x-MM.x0)/MM.sx*BM.w,Z=z=>(z-MM.z0)/MM.sz*BM.h,fy=level*t.floorH,hs=t.floorH/4;
  for(const pad of view.world.pads){
-  if(Math.abs(pad.y-fy)>2.2)continue;
-  const x=X(pad.x),z=Z(pad.z),color=pad.type==='exit'?'#8fe4ff':pad.type==='supply'?'#78f6a6':'#f9bc62';
-  g.beginPath();g.arc(x,z,4.4,0,Math.PI*2);g.fillStyle='#0b161c';g.fill();g.strokeStyle=color;g.lineWidth=1.5;g.stroke();
-  g.beginPath();g.arc(x,z,1.7,0,Math.PI*2);g.fillStyle=color;g.fill();
-  g.font='700 9px Consolas,monospace';g.fillStyle='#e4efec';g.textAlign='center';g.fillText(pad.label,x,z-8);
+  if(Math.abs(pad.y-fy)>2.2*hs)continue;
+  const x=X(pad.x),z=Z(pad.z);
+  mmBadge(g,x,z,mmPadColor(pad.type),1.25,pad.type);mmLabel(g,pad.label,x,z-9);
  }
  for(const d of state.drops){
-  if(Math.abs((d.y??0)-fy)>1.5)continue;
+  if(Math.abs((d.y??0)-fy)>1.5*hs)continue;
   if(d.owner&&d.owner!==me.id)continue;
-  const x=X(d.x),z=Z(d.z);
-  g.beginPath();g.arc(x,z,3.8,0,Math.PI*2);g.fillStyle='#0b161c';g.fill();
-  g.beginPath();g.arc(x,z,2.5,0,Math.PI*2);g.fillStyle=mmKinds[d.kind]||'#fff';g.fill();
+  mmBadge(g,X(d.x),Z(d.z),mmKinds[d.kind]||'#fff',1.1,d.kind);
  }
  for(const p of state.players){
   if(p.id===me.id||p.dead)continue;
-  if(Math.abs((p.y??0)-fy)>2.4)continue;
+  if(Math.abs((p.y??0)-fy)>2.4*hs)continue;
   const x=X(p.x),z=Z(p.z);
-  g.beginPath();g.arc(x,z,4.2,0,Math.PI*2);g.fillStyle=p.team==='red'?'#ff9a86':'#8fe4ff';g.fill();
-  g.font='700 9px Consolas,monospace';g.fillStyle='#e9efea';g.textAlign='center';g.fillText(p.name,x,z-8);
+  mmBadge(g,x,z,p.team==='red'?'#ff9a86':'#8fe4ff',1,'unit');mmLabel(g,p.name,x,z-9);
  }
- const v=pred??me,px=X(v.x),pz=Z(v.z);
- g.save();g.translate(px,pz);g.rotate(-(look.yaw??me.yaw??0));
- g.beginPath();g.moveTo(0,-8);g.lineTo(5.6,6);g.lineTo(0,3.2);g.lineTo(-5.6,6);g.closePath();g.fillStyle=me.team==='red'?'#ff9a86':'#8fe4ff';g.fill();g.restore();
- set('bigMapLabel',`${info.name} · ${info.floors[level]} · ${duel?'标点：空投物资　箭头：你的位置':'绿：补给　蓝：出口　橙：控制台　箭头：你的位置'}`);
+ const v=pred??me;
+ g.save();g.translate(X(v.x),Z(v.z));g.rotate(-(look.yaw??me.yaw??0));mmPlayer(g,me.team==='red'?'#ff9a86':'#8fe4ff',1.25);g.restore();
+ const fl=floorNames(info,t),floorLabel=fl[level]??info.floors?.[level]??'地面';
+ set('bigMapLabel',`${info.name} · ${floorLabel} · ${duel?'标点：空投物资　箭头：你的位置':'绿：补给　蓝：出口　橙：控制台　箭头：你的位置'}`);
 }
 function scanAim(o,d){
  const obstruction=rayWorld(view.world,state.m,state.destroyed,o,d,88);
@@ -452,28 +592,31 @@ function scanAim(o,d){
  return {obstruction,max,tar};
 }
 let lastStateSound=0,lastTinnitus=0;
-function hud(i,now){if(!me)return;if(now>=toastUntil)$('toast').classList.remove('on');if(now>=hitUntil){set('hitNumber','');$('cross').classList.remove('hit');}if(now>=flashUntil)$('flash').classList.remove('on');
+function hud(i,now){if(!me)return;if(now>=toastUntil)$('toast').classList.remove('on');if(now>=hitUntil){set('hitNumber','');$('cross').classList.remove('hit');const hi=fiRole('hit');if(hi&&hi.style.opacity!=='0')hi.style.opacity='0';}if(now>=flashUntil)$('flash').classList.remove('on');
  const blindLeft=Math.max(0,(me.blindUntil??0)-state.time),blindEl=$('blind');if(blindEl)blindEl.style.opacity=blindLeft>0?String(Math.min(.97,blindLeft/.9)):'';
  if(me.health>0&&me.health/me.max<.3&&now-lastStateSound>1400){lastStateSound=now;sound('lowHealth');}
  if(blindLeft>0&&now-lastTinnitus>850){lastTinnitus=now;sound('tinnitus');}
  const duel=isDuel(),c=activeMap(state),boss=duel?null:state.mob.find(e=>e.kind==='boss'),opp=duel?state.players.find(p=>p.id!==me.id&&p.team!==me.team):null;
- set('missionCount',duel?`对手阵亡 ${opp?.deaths??0} / ${DUEL.deaths} · 你阵亡 ${me.deaths??0} / ${DUEL.deaths}`:state.ready?'去上层北侧终端撤离':state.boss?'击破断层主宰':`精英 ${state.elites} / 5`);
- const dotsKey=duel?'duel':String(state.elites);
- if($('dots').dataset.n!==dotsKey){$('dots').dataset.n=dotsKey;$('dots').replaceChildren(...(duel?[]:Array.from({length:5},(_,j)=>{const a=document.createElement('b');if(j<state.elites)a.className='on';return a;})));}
+ const eliteTotal=STAGES[state.stage]?.elites.length??5,finalStage=state.stage===STAGES.length-1;
+ set('missionCount',duel?`对手阵亡 ${opp?.deaths??0} / ${DUEL.deaths} · 你阵亡 ${me.deaths??0} / ${DUEL.deaths}`:finalStage?(state.ready?'去上层北侧终端撤离':state.boss?'击破断层主宰':`引出首领：精英 ${state.elites} / ${eliteTotal}`):`精英 ${state.elites} / ${eliteTotal} · 终端可撤离`);
+ const dotsKey=duel?'duel':`${state.stage}:${state.elites}:${eliteTotal}`;
+ if($('dots').dataset.n!==dotsKey){$('dots').dataset.n=dotsKey;$('dots').replaceChildren(...(duel?[]:Array.from({length:eliteTotal},(_,j)=>{const a=document.createElement('b');if(j<state.elites)a.className='on';return a;})));}
  hide('boss',!boss);if(boss){bar('bossHp',boss.hp,boss.max);set('bossLabel',`断层主宰 · 阶段 ${boss.phase}${boss.phase===2&&!state.m.on?' / 上层供电':boss.phase===3&&state.m.ventUntil<state.time?' / 地下泄压':''}`);}
- set('heading',`${['北','东北','东','东南','南','西南','西','西北'][Math.round(((-look.yaw*180/Math.PI+360)%360)/45)%8]} · ${c.floors[clamp(Math.round(me.y/4),0,2)]}`);
- const condition=me.dead&&me.pvpRespawn?`重生 ${Math.max(0,Math.ceil(me.pvpRespawn-state.time))} 秒`:me.dead?'已失去战斗能力':me.down?`倒地 ${Math.ceil(me.down-state.time)} 秒`:state.paused?'已暂停':me.immune>state.time?`无敌 ${Math.max(0,Math.ceil(me.immune-state.time))} 秒`:{stand:'站姿',crouch:'蹲伏',prone:'趴行',slide:'滑铲'}[me.stance];set('stance',condition);set('level',`Lv.${me.level}`);set('xp',me.points?`+${me.points} 天赋点`:me.level===15?'满级':`经验 ${me.xp}/${75+22*(me.level-1)}`);
+ const topoT=activeTopo(),topoFloors=floorNames(c,topoT);
+ set('heading',`${['北','东北','东','东南','南','西南','西','西北'][Math.round(((-look.yaw*180/Math.PI+360)%360)/45)%8]} · ${topoFloors[clamp(Math.round(me.y/topoT.floorH),0,topoT.levels-1)]??c.floors?.[clamp(Math.round(me.y/4),0,2)]??'地面'}`);
+ const condition=me.dead&&me.pvpRespawn?`重生 ${Math.max(0,Math.ceil(me.pvpRespawn-state.time))} 秒`:me.dead?'已失去战斗能力':me.down?`倒地 ${Math.ceil(me.down-state.time)} 秒`:state.paused?'已暂停':me.immune>state.time?`无敌 ${Math.max(0,Math.ceil(me.immune-state.time))} 秒`:{stand:'站姿',crouch:'蹲伏',prone:'趴行',slide:'滑铲'}[me.stance];set('stance',condition);
+ const stKey=me.dead||me.down?'down':state.paused?'warning':(me.immune>state.time)?'invuln':blindLeft>0?'blind':me.health>0&&me.health/me.max<.3?'lowHealth':me.reload?'reload':i.ads?'ads':me.stance||'stand';fiSet(fiRole('stance'),stKey);set('level',`Lv.${me.level}`);set('xp',me.points?`+${me.points} 天赋点`:me.level===15?'满级':`经验 ${me.xp}/${75+22*(me.level-1)}`);
  set('hp',`${Math.ceil(me.health)}/${me.max}`);set('armor',`${Math.ceil(me.armor)}/${me.defense}`);bar('hpBar',me.health,me.max);bar('armorBar',me.armor,me.defense);bar('energyBar',me.energy,100);
- set('kit',touchMode?`医疗包 × ${me.kit}`:`${keyName(settings.keys.heal)} 医疗包 × ${me.kit}`);
+ set('kit',touchMode?`医疗包 ${me.kit}`:`${keyName(settings.keys.heal)} 医疗包 ${me.kit}`);
  const armedN=me.armed,armedKeys=['nade','molotov','flash'],nl=$('nadesLine'),defA=armedN?NADES[armedN.i]:null,leftA=armedN?Math.max(0,armedN.fuseAt-state.time):0,arcA=armedN?lastArc:null;
  if(armedN&&defA){const key=`${armedN.i}:${armedN.fuseAt}`;if(fuseArmedKey!==key){fuseArmedKey=key;fuseNextAt=armedN.fuseAt-.5;}if(state.time>=fuseNextAt&&leftA>.1){const iv=leftA<=1.2?.2:leftA<=2.4?.35:.55;fuseNextAt=state.time+iv;sound('fuse',{urgent:leftA<=1.2});}}else{fuseArmedKey='';fuseNextAt=0;}
- if(nl){const sig=`${touchMode}|${armedN?armedN.i+':'+leftA.toFixed(1):'-'}|${(me.nades||[]).join(',')}|${armedN?settings.keys[armedKeys[armedN.i]]:''}`;if(nl.dataset.sig!==sig){nl.dataset.sig=sig;nl.classList.toggle('armed',!!armedN);nl.textContent=armedN?`${defA.name} 引线 ${leftA.toFixed(1)} 秒 · ${touchMode?'再点投掷键投出':'再按 '+keyName(settings.keys[armedKeys[armedN.i]])+' 投出'}`:`${touchMode?'':`${keyName(settings.keys.nade)} `}手雷×${me.nades?.[0]??0} ${touchMode?'':`${keyName(settings.keys.molotov)} `}燃烧×${me.nades?.[1]??0} ${touchMode?'':`${keyName(settings.keys.flash)} `}闪光×${me.nades?.[2]??0}`;}}
+ if(nl){const sig=`${touchMode}|${armedN?armedN.i+':'+leftA.toFixed(1):'-'}|${(me.nades||[]).join(',')}|${armedN?settings.keys[armedKeys[armedN.i]]:''}`;if(nl.dataset.sig!==sig){nl.dataset.sig=sig;nl.classList.toggle('armed',!!armedN);nl.textContent=armedN?`${defA.name} 引线 ${leftA.toFixed(1)} 秒 · ${touchMode?'再点投掷键投出':'再按 '+keyName(settings.keys[armedKeys[armedN.i]])+' 投出'}`:`${touchMode?'':`${keyName(settings.keys.nade)} `}手雷 ${me.nades?.[0]??0} ${touchMode?'':`${keyName(settings.keys.molotov)} `}燃烧 ${me.nades?.[1]??0} ${touchMode?'':`${keyName(settings.keys.flash)} `}闪光 ${me.nades?.[2]??0}`;const kinds=armedN&&defA?[defA.kind]:['frag','fire','flash'],tints=['fi-amber','fi-warn','fi-shell'];for(const k of kinds){const svg=fiIcon(k,`fi-sm ${tints[['frag','fire','flash'].indexOf(k)]}`);if(svg)nl.append(document.createTextNode(' '),svg);}}}
  const th=$('throwHud'),ta=$('throwAim'),cb=$('cancelThrowBtn')??touchBtnsEl?.querySelector('[data-touch=cancel]');
  if(th){if(!armedN||!defA||!canPlay()){th.hidden=true;if(ta)ta.hidden=true;}else{th.hidden=false;th.dataset.kind=defA.kind;const dial=$('throwDial');if(dial)dial.style.setProperty('--p',clamp(leftA/defA.fuse*100,0,100).toFixed(1));set('throwTime',leftA.toFixed(1));set('throwName',defA.name);set('throwTag',{frag:'破片手雷 · 范围杀伤',fire:'燃烧弹 · 持续灼烧',flash:'闪光弹 · 致盲眩晕'}[defA.kind]||'');set('throwRange',arcA?`落点 ${arcA.dist.toFixed(1)} 米${arcA.bounces?` · 反弹 ${arcA.bounces} 次`:''}${arcA.byFuse&&arcA.explode.y-(arcA.groundY??arcA.explode.y)>.45?' · 空爆':''}${defA.kind==='frag'?` · 爆炸半径 ${defA.radius} 米`:''}`:'测算弹道…');set('throwHint',touchMode?`再点「${defA.short}」投出 · 点「取消」收回`:`再按 ${keyName(settings.keys[armedKeys[armedN.i]])} 投出 · 右键取消`);if(ta)ta.hidden=false;}}
  if(cb){cb.classList.toggle('on',!!armedN);cb.classList.toggle('empty',!armedN);}
- for(let j=0;j<NADES.length;j++){const b=touchBtnsEl?.querySelector(`[data-touch=${armedKeys[j]}]`);if(!b)continue;const on=!!armedN&&armedN.i===j,left=on?Math.max(0,armedN.fuseAt-state.time):(me.nades?.[j]??0);const label=`${NADES[j].short} ${on?left.toFixed(1):left}`;if(b.textContent!==label)b.textContent=label;b.classList.toggle('on',on);b.classList.toggle('empty',!on&&left<=0);}set('weapon',`${WEAPONS[me.weapon].name}${me.mods[me.weapon]?` ＋${me.mods[me.weapon]}`:''}`);set('ammo',me.weapon===2?'—':me.ammo[me.weapon]);set('reserve',me.reload?'换弹中':me.weapon===2?'近战':duel?'/ ∞':`/ ${me.stock[me.weapon]}`);
- const sig=`${touchMode}:${me.weapon}:${[0,1,2].map(j=>settings.keys['w'+j])}`;if($('slots').dataset.sig!==sig){$('slots').dataset.sig=sig;$('slots').replaceChildren(...WEAPONS.map((w,j)=>{const e=document.createElement('span');e.textContent=touchMode?w.short:`${keyName(settings.keys['w'+j])} ${w.short}`;e.classList.toggle('sel',j===me.weapon);return e;}));}
- const teamSig=`${online}|${duel}|${state.code}|${state.players.map(p=>`${p.id}:${p.team}:${p.pvpKills}:${p.deaths??0}:${Math.ceil(p.health/5)*5}:${p.dead}:${!!p.down}`).join(',')}`;if($('team').dataset.sig!==teamSig){$('team').dataset.sig=teamSig;const g=$('team');g.replaceChildren();if(online){const e=document.createElement('div');e.className='te room';e.textContent=`房间 ${state.code} · ${state.players.length}/${duel?2:4}${duel?' 单挑':''}`;g.append(e);for(const k of ['blue','red']){const x=document.createElement('div'),members=state.players.filter(p=>p.team===k);x.className=`te ${k}`;x.textContent=`${TEAMS[k].mark} ${TEAMS[k].name}${k===me.team?'（我方）':''} · ${members.reduce((n,p)=>n+p.pvpKills,0)} 击倒`;g.append(x);for(const p of members){const a=document.createElement('small');a.className=`te player ${k}`;a.textContent=`${p.name}${p.id===me.id?'（你）':''}${p.down?' · 倒地':p.dead?' · 离场':duel?` · 阵亡 ${p.deaths??0}/${DUEL.deaths}`:p.team===me.team?` · ${Math.ceil(p.health/5)*5} 生命`:''}`;g.append(a);}}}}
+ for(let j=0;j<NADES.length;j++){const b=touchBtnsEl?.querySelector(`[data-touch=${armedKeys[j]}]`);if(!b)continue;const on=!!armedN&&armedN.i===j,left=on?Math.max(0,armedN.fuseAt-state.time):(me.nades?.[j]??0);const label=`${NADES[j].short} ${on?left.toFixed(1):left}`;if(b.textContent!==label)b.textContent=label;if(!b.querySelector('svg[data-icon]')){const svg=fiIcon(['frag','fire','flash'][j],['fi-sm fi-amber','fi-sm fi-warn','fi-sm fi-shell'][j]);if(svg)b.append(svg);}b.classList.toggle('on',on);b.classList.toggle('empty',!on&&left<=0);}set('weapon',`${WEAPONS[me.weapon].name}${me.mods[me.weapon]?` ＋${me.mods[me.weapon]}`:''}`);set('ammo',me.weapon===2?'—':me.ammo[me.weapon]);set('reserve',me.reload?'换弹中':me.weapon===2?'近战':duel?'/ 无限':`/ ${me.stock[me.weapon]}`);
+ const sig=`${touchMode}:${me.weapon}:${[0,1,2].map(j=>settings.keys['w'+j])}`;if($('slots').dataset.sig!==sig){$('slots').dataset.sig=sig;$('slots').replaceChildren(...WEAPONS.map((w,j)=>{const e=document.createElement('span');e.textContent=touchMode?w.short:`${keyName(settings.keys['w'+j])} ${w.short}`;e.classList.toggle('sel',j===me.weapon);return e;}));for(const [j,e] of [...$('slots').children].entries()){const svg=fiIcon(['weapon-0','weapon-1','weapon-2'][j],'fi-sm');if(svg)e.prepend(svg);}}
+ const teamSig=`${online}|${duel}|${state.code}|${state.players.map(p=>`${p.id}:${p.team}:${p.pvpKills}:${p.deaths??0}:${Math.ceil(p.health/5)*5}:${p.dead}:${!!p.down}`).join(',')}`;if($('team').dataset.sig!==teamSig){$('team').dataset.sig=teamSig;const g=$('team');g.replaceChildren();if(online){const e=document.createElement('div');e.className='te room';e.textContent=`房间 ${state.code} · ${state.players.length}/${duel?2:4}${duel?' 单挑':''}`;const ri=fiIcon('chevron','fi-sm fi-cyan');if(ri)e.prepend(ri);g.append(e);for(const k of ['blue','red']){const x=document.createElement('div'),members=state.players.filter(p=>p.team===k);x.className=`te ${k}`;x.textContent=`${TEAMS[k].name}${k===me.team?'（我方）':''} · ${members.reduce((n,p)=>n+p.pvpKills,0)} 击倒`;const ti=fiIcon(k,k==='red'?'fi-sm fi-warn':'fi-sm fi-blue');if(ti)x.prepend(ti);g.append(x);for(const p of members){const a=document.createElement('small');a.className=`te player ${k}`;a.textContent=`${p.name}${p.id===me.id?'（你）':''}${p.down?' · 倒地':p.dead?' · 离场':duel?` · 阵亡 ${p.deaths??0}/${DUEL.deaths}`:p.team===me.team?` · ${Math.ceil(p.health/5)*5} 生命`:''}`;const pi=fiIcon(p.down?'down':p.dead?'warning':p.id===me.id?'stand':'diamond','fi-sm');if(pi)a.prepend(pi);g.append(a);}}}}
  const live=canPlay(),scope=live&&i.ads&&me.weapon===1&&!armedN;hide('scope',!scope);hide('vignette',scope);hide('cross',!live||blindLeft>.6||!!armedN);hide('reticleText',!live||!!armedN);if(!live||!armedN)hide('throwAim',true);let action='';const v=pred??me;
  if(live){const dist=a=>Math.hypot(a.x-v.x,a.y-v.y,a.z-v.z);const friend=state.players.find(q=>q.id!==me.id&&q.team===me.team&&q.down&&!q.dead&&dist(q)<2.45);const pad=view.world.pads.filter(a=>dist(a)<2.45).sort((a,b)=>dist(a)-dist(b))[0];
   action=friend?`救援 ${friend.name}`:pad?pad.label:view.world.parts.some(b=>b.move==='cart'&&Math.abs(b.y-.66-v.y)<1&&Math.hypot((state.m.carts?.[b.id]??b.baseX)-v.x,b.z-v.z)<2.2)?'推移钢盾车':'';
@@ -482,10 +625,11 @@ function hud(i,now){if(!me)return;if(now>=toastUntil)$('toast').classList.remove
   const mode=me.reload?'reload':friendly?'friendly':tar&&max<=range?'target':tar||obstruction.part&&max>range?'far':obstruction.part?'cover':'idle';
   const crossEl=$('cross'),rtEl=$('reticleText');
   crossEl.dataset.mode=mode;crossEl.classList.toggle('ads',i.ads);crossEl.classList.toggle('scopeCross',scope);rtEl.dataset.mode=mode;
+  fiSet(fiRole('cross'),scope?'scope':{idle:'crosshair',friendly:'blue',target:'hit',far:'warning',cover:'cover',reload:'reload'}[mode]||'crosshair');
   set('reticleText',`${i.ads?'瞄准':'腰射'} · ${me.reload?'换弹中':friendly?'友军':tar?(max<=range?`目标 ${max.toFixed(1)} 米`:`超射程 ${max.toFixed(1)} 米`):obstruction.part?(max>range?`超射程 · ${range} 米`:`遮挡 ${max.toFixed(1)} 米`):`射程 ${range} 米`}`);
-  hide('target',!tar);if(tar){const team=TEAMS[tar.team??'monster'];set('targetName',`${team.mark} ${tar.name}`);$('target').dataset.team=tar.team??'monster';bar('targetHp',tar.health??tar.hp,tar.max);}
+  hide('target',!tar);if(tar){set('targetName',tar.name);fiSet(fiRole('target'),tar.team??'monster');$('target').dataset.team=tar.team??'monster';bar('targetHp',tar.health??tar.hp,tar.max);}
  }else{hide('target',true);if(me.down)action='等待同队玩家救援';else if(me.dead&&!state.retry)action=me.pvpRespawn?'即将在本队检查点重生':'队友还在战斗，过关后重新加入';}
- hide('prompt',!action);const pkey=`${touchMode}|${action}|${settings.keys.use}`;if(action&&$('prompt').dataset.last!==pkey){const g=$('prompt'),kbd=document.createElement('kbd');kbd.textContent=live&&!action.includes('缆绳')&&!touchMode?keyName(settings.keys.use):'';g.dataset.last=pkey;g.replaceChildren(kbd,document.createTextNode(action));}
+ hide('prompt',!action);const pkey=`${touchMode}|${action}|${settings.keys.use}`;if(action&&$('prompt').dataset.last!==pkey){const g=$('prompt'),kbd=document.createElement('kbd');kbd.textContent=live&&!action.includes('缆绳')&&!touchMode?keyName(settings.keys.use):'';g.dataset.last=pkey;g.replaceChildren(kbd,document.createTextNode(action));const ai=fiIcon('interact','fi-sm fi-cyan');if(ai)g.prepend(ai);}
  drawMinimap();if(menuTab==='intel'&&!$('menu').hidden)drawBigMap();
 }
 const touchUI=$('touchUI'),touchLookEl=$('touchLook'),joyZone=$('joyZone'),joyEl=$('joy'),joyKnob=$('joyKnob'),touchBtnsEl=$('touchBtns');
@@ -502,7 +646,7 @@ function applyTouchScale(){
  applyTouchLayout();
 }
 for(const el of [$('touchScale'),$('editScale')])if(el)el.oninput=()=>{settings.touchScale=Number(el.value);save();applyTouchScale();};
-function syncTouch(){touchUI.hidden=!(touchMode&&((!!state&&$('menu').hidden&&$('capture').hidden&&$('finish').hidden)||editing));if(!touchUI.hidden)applyTouchScale();}
+function syncTouch(){touchUI.hidden=!(touchMode&&((!!state&&$('menu').hidden&&$('capture').hidden&&$('finish').hidden&&$('gm').hidden)||editing));if(!touchUI.hidden)applyTouchScale();}
 let touchLayoutKey='';
 function applyTouchLayout(){
  if(!touchBtnsEl)return;
@@ -669,6 +813,7 @@ function applyTouchMode(){
  const sl=$('sensitivity')?.parentElement;if(sl?.firstChild?.nodeType===3)sl.firstChild.textContent=touchMode?'瞄准灵敏度 ':'鼠标灵敏度 ';
  const al=$('adsModeLabel');if(al)al.textContent=touchMode?'开镜（触屏点按切换）':'开镜';
  hide('touchLayoutBox',!touchMode);
+ syncMapMetrics();
  syncRotate();
  if(touchMode)applyTouchScale();
  if(state)set('captureText',captureCopy());
@@ -680,7 +825,9 @@ document.addEventListener('gesturestart',e=>e.preventDefault());
 let stepAcc=0,lastFootY=0,footReady=false;
 function stepMaterial(){
  if(!state)return 'concrete';
+ // 单挑沿用原有两图语义；战役优先读三十关元数据的 mat，未知值退回旧 style 推断。
  if(state.mode==='duel')return activeMap(state).style==='relay'?'metal':'sand';
+ const mat=STAGES[state.stage]?.mat;if(MAT_KEYS.includes(mat))return mat;
  const style=STAGES[state.stage]?.style;
  return style==='water'?'water':style==='forge'||style==='core'||style==='mirror'?'metal':'concrete';
 }

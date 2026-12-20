@@ -1,0 +1,206 @@
+/* FRONTIER HUD SKIN / 原创科幻 HUD 皮肤
+   作用域：所有选择器一律以 body[data-ui-skin="frontier"] 开头，仅做视觉覆盖。
+   不改 width/height/position/left/top/right/bottom/transform/margin/padding/display/grid 等几何属性，
+   以免破坏 applyTouchLayout() 的内联 left/top 与 body.touch 响应式布局。
+   微动画只作用于 opacity / box-shadow。无外部字体声明、无外链资源，纯渐变与内联几何。 */
+
+/* ---- 变量与全局质感 ---- */
+body[data-ui-skin="frontier"]{--ink:#e6f6f0;--dim:#a9c8c6;--soft:#7f9a9c;--cyan:#97e4d2;--amber:#ffc992;--edge:rgba(151,228,210,.28);--panel:#152227;--mono:Consolas,'Microsoft YaHei',monospace;--fi-line:rgba(151,228,210,.28);--fi-glow:rgba(151,228,210,.34);--fi-deep:#101b22;--fi-blue:#82dbff;--fi-shell:#d3dbe4;--fi-joint:#18212d;--fi-amber-deep:rgba(255,201,146,.2)}
+body[data-ui-skin="frontier"] #hud::before{content:'';position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(rgba(140,230,232,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(140,230,232,.045) 1px,transparent 1px),repeating-linear-gradient(0deg,transparent 0 3px,rgba(151,228,210,.03) 3px 4px);background-size:44px 44px,44px 44px,auto;opacity:.5;animation:fi-pulse 7s ease-in-out infinite}
+body[data-ui-skin="frontier"] .lobby::before{background:repeating-linear-gradient(0deg,transparent 0 4px,rgba(151,228,210,.05) 5px 6px),linear-gradient(90deg,rgba(140,230,232,.04) 1px,transparent 1px);background-size:auto,40px 40px;opacity:.9}
+body[data-ui-skin="frontier"] .brand i,body[data-ui-skin="frontier"] .eyebrow b{background:var(--cyan);box-shadow:0 0 13px rgba(151,228,210,.62);animation:fi-glow 3.4s ease-in-out infinite}
+body[data-ui-skin="frontier"] .top,body[data-ui-skin="frontier"] .lobbyFoot{color:var(--cyan);border-color:var(--fi-line);text-shadow:0 0 8px rgba(151,228,210,.28)}
+body[data-ui-skin="frontier"] .hero h1 span{color:#8ce6e8;text-shadow:0 0 34px rgba(140,230,232,.35)}
+body[data-ui-skin="frontier"] .eyebrow{color:var(--cyan)}
+body[data-ui-skin="frontier"] .operation{border:1px solid var(--fi-line);border-left:2px solid var(--cyan);background:rgba(16,30,36,.82);box-shadow:inset 0 0 0 1px rgba(151,228,210,.07),0 0 30px rgba(5,18,22,.6);clip-path:polygon(0 6px,6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%)}
+
+/* ---- 图标：svg[data-icon] / use[href^="#fi-"] ---- */
+body[data-ui-skin="frontier"] svg[data-icon]{width:1em;height:1em;display:inline-block;vertical-align:-.14em;flex:none;color:inherit;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 3px rgba(151,228,210,.34));pointer-events:none}
+body[data-ui-skin="frontier"] use[href^="#fi-"]{fill:inherit;stroke:inherit;stroke-width:inherit;stroke-linecap:inherit;stroke-linejoin:inherit;color:inherit}
+body[data-ui-skin="frontier"] svg[data-icon][data-filled]{fill:currentColor;stroke:currentColor}
+body[data-ui-skin="frontier"] svg[data-icon][data-filled] use{fill:currentColor;stroke:currentColor}
+body[data-ui-skin="frontier"] svg[data-icon].fi-cyan{color:#97e4d2}
+body[data-ui-skin="frontier"] svg[data-icon].fi-blue{color:#82dbff}
+body[data-ui-skin="frontier"] svg[data-icon].fi-teal{color:#8ce6e8}
+body[data-ui-skin="frontier"] svg[data-icon].fi-amber{color:#ffc992}
+body[data-ui-skin="frontier"] svg[data-icon].fi-warn{color:#ffc477}
+body[data-ui-skin="frontier"] svg[data-icon].fi-shell{color:#d3dbe4}
+body[data-ui-skin="frontier"] svg[data-icon].fi-dim{color:#8fa4a5}
+body[data-ui-skin="frontier"] svg[data-icon].fi-sm{font-size:14px}
+body[data-ui-skin="frontier"] svg[data-icon].fi-md{font-size:20px}
+body[data-ui-skin="frontier"] svg[data-icon].fi-lg{font-size:30px}
+body[data-ui-skin="frontier"] svg[data-icon].fi-xl{font-size:44px}
+body[data-ui-skin="frontier"] svg[data-icon].fi-breathe{animation:fi-pulse 3s ease-in-out infinite}
+
+/* ---- 通用面板：切角 + 细网格 + 扫描线 + 发光描边 ---- */
+body[data-ui-skin="frontier"] .mission,body[data-ui-skin="frontier"] .vitals,body[data-ui-skin="frontier"] .loadout,body[data-ui-skin="frontier"] .throwHud,body[data-ui-skin="frontier"] .controls,body[data-ui-skin="frontier"] #minimap,body[data-ui-skin="frontier"] .prompt,body[data-ui-skin="frontier"] .toast,body[data-ui-skin="frontier"] .panel,body[data-ui-skin="frontier"] .roomPanel{background-color:rgba(16,30,36,.9);background-image:linear-gradient(rgba(140,230,232,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(140,230,232,.05) 1px,transparent 1px),repeating-linear-gradient(0deg,transparent 0 3px,rgba(151,228,210,.035) 3px 4px);background-size:32px 32px,32px 32px,auto;border:1px solid var(--fi-line);box-shadow:inset 0 2px 0 rgba(151,228,210,.55),inset 0 0 0 1px rgba(151,228,210,.08),0 0 22px rgba(5,18,22,.55);clip-path:polygon(0 6px,6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%)}
+body[data-ui-skin="frontier"] .mission{border-left:2px solid var(--cyan);background:linear-gradient(90deg,rgba(13,26,33,.95),rgba(13,26,33,.35))}
+body[data-ui-skin="frontier"] #minimap{border-right:2px solid var(--cyan)}
+body[data-ui-skin="frontier"] .panel{border-top:2px solid var(--cyan)}
+body[data-ui-skin="frontier"] #minimap canvas{background:rgba(10,22,28,.6);box-shadow:inset 0 0 0 1px rgba(151,228,210,.14),inset 0 0 22px rgba(8,20,26,.7)}
+body[data-ui-skin="frontier"] #minimap span{color:var(--cyan);text-shadow:0 0 8px rgba(151,228,210,.4)}
+body[data-ui-skin="frontier"] #bigMap{background:#12242b;border:1px solid var(--fi-line);box-shadow:inset 0 0 0 1px rgba(151,228,210,.12),inset 0 0 30px rgba(8,20,26,.6)}
+body[data-ui-skin="frontier"] #bigMapLabel{color:var(--cyan)}
+
+/* ---- 任务 / 队伍 / 罗盘 / 目标血条 ---- */
+body[data-ui-skin="frontier"] #missionIndex{color:var(--cyan);text-shadow:0 0 10px rgba(151,228,210,.45)}
+body[data-ui-skin="frontier"] .mission h2{color:#e6f6f0;text-shadow:0 0 14px rgba(140,230,232,.3)}
+body[data-ui-skin="frontier"] .objective{color:var(--amber)}
+body[data-ui-skin="frontier"] .objective b{border-color:rgba(255,201,146,.72);box-shadow:0 0 7px rgba(255,201,146,.28)}
+body[data-ui-skin="frontier"] .objective b.on{background:var(--amber);box-shadow:0 0 12px rgba(255,201,146,.8)}
+body[data-ui-skin="frontier"] .te{border-right:2px solid var(--cyan);background:rgba(16,35,40,.86);color:#e4faf2;box-shadow:inset 0 0 0 1px rgba(151,228,210,.1),0 0 14px rgba(5,18,22,.45);clip-path:polygon(0 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%)}
+body[data-ui-skin="frontier"] .te.room{color:var(--cyan);font-family:var(--mono);text-shadow:0 0 10px rgba(151,228,210,.4)}
+body[data-ui-skin="frontier"] .te.blue{border-color:var(--fi-blue);color:#a7eaff;box-shadow:inset 0 0 0 1px rgba(130,219,255,.16),0 0 16px rgba(130,219,255,.14)}
+body[data-ui-skin="frontier"] .te.red{border-color:#ff785e;color:#ffac9e;box-shadow:inset 0 0 0 1px rgba(255,120,94,.18),0 0 16px rgba(255,120,94,.14)}
+body[data-ui-skin="frontier"] .te.player{color:var(--dim)}
+body[data-ui-skin="frontier"] .compass{color:#e4ebe4;text-shadow:0 0 10px rgba(151,228,210,.5),0 2px 3px #09141a}
+body[data-ui-skin="frontier"] .compass b{color:var(--cyan)}
+body[data-ui-skin="frontier"] .boss{color:var(--amber);text-shadow:0 0 14px rgba(255,201,146,.5),0 2px 3px #09141a}
+body[data-ui-skin="frontier"] .boss>div,body[data-ui-skin="frontier"] .target>div{border-color:rgba(255,201,146,.45);background:#121c24;box-shadow:inset 0 0 0 1px rgba(8,20,26,.7)}
+body[data-ui-skin="frontier"] .boss i,body[data-ui-skin="frontier"] .target i{background:linear-gradient(90deg,#ffc477,#f59b71);box-shadow:0 0 12px rgba(255,180,120,.65)}
+body[data-ui-skin="frontier"] .target{color:#ffe2bd;text-shadow:0 0 12px rgba(255,201,146,.45)}
+body[data-ui-skin="frontier"] .target[data-team=blue]{color:#9de7ff}
+body[data-ui-skin="frontier"] .target[data-team=red]{color:#ffa295}
+
+/* ---- 准星 / 命中反馈 / 瞄准镜 ---- */
+body[data-ui-skin="frontier"] .cross{--reticle:#eef9f3;filter:drop-shadow(0 0 5px rgba(151,228,210,.55))}
+body[data-ui-skin="frontier"] .cross i,body[data-ui-skin="frontier"] .cross b,body[data-ui-skin="frontier"] .cross.hit i{background:var(--reticle);box-shadow:0 0 6px var(--reticle)}
+body[data-ui-skin="frontier"] .cross.hit{filter:drop-shadow(0 0 9px rgba(255,201,146,.95))}
+body[data-ui-skin="frontier"] .cross.hit i,body[data-ui-skin="frontier"] .cross.hit b{background:var(--amber);box-shadow:0 0 10px rgba(255,201,146,.95)}
+body[data-ui-skin="frontier"] .cross.ads{filter:drop-shadow(0 0 6px rgba(140,230,232,.7))}
+body[data-ui-skin="frontier"] .cross[data-mode=target],body[data-ui-skin="frontier"] .reticleText[data-mode=target]{--reticle:#ff9e7b;color:#ff9e7b}
+body[data-ui-skin="frontier"] .cross[data-mode=friendly],body[data-ui-skin="frontier"] .reticleText[data-mode=friendly]{--reticle:#8ae4ff;color:#8ae4ff}
+body[data-ui-skin="frontier"] .cross[data-mode=far],body[data-ui-skin="frontier"] .reticleText[data-mode=far]{--reticle:#aab8c8;color:#aab8c8}
+body[data-ui-skin="frontier"] .cross[data-mode=cover],body[data-ui-skin="frontier"] .reticleText[data-mode=cover]{--reticle:#ffe4a0;color:#ffe4a0}
+body[data-ui-skin="frontier"] .cross[data-mode=reload],body[data-ui-skin="frontier"] .reticleText[data-mode=reload]{--reticle:#b3a0ff;color:#b3a0ff}
+body[data-ui-skin="frontier"] .reticleText{color:#e7f2ee;text-shadow:0 0 10px rgba(151,228,210,.5),0 1px 3px #000}
+body[data-ui-skin="frontier"] .scope~.reticleText{background:rgba(18,33,41,.8);box-shadow:inset 0 0 0 1px rgba(151,228,210,.2)}
+body[data-ui-skin="frontier"] .scope i,body[data-ui-skin="frontier"] .scope b{background:#101517;box-shadow:0 0 1px #d6ffef,0 0 8px rgba(151,228,210,.3)}
+body[data-ui-skin="frontier"] .hitNumber{color:var(--amber);text-shadow:0 0 14px rgba(255,201,146,.85),0 2px 4px #000}
+body[data-ui-skin="frontier"] #flash.on{background:radial-gradient(ellipse at 50% 46%,transparent 34%,rgba(229,72,50,.43))}
+
+/* ---- 投掷面板与引线圆盘（保留 data-kind 语义与 --p 计算） ---- */
+body[data-ui-skin="frontier"] #throwAim{border-color:rgba(255,201,146,.9);box-shadow:0 0 0 1px rgba(8,16,20,.45),inset 0 0 0 1px rgba(8,16,20,.35),0 0 16px rgba(255,201,146,.35)}
+body[data-ui-skin="frontier"] #throwAim::before{background:var(--amber);box-shadow:0 0 8px rgba(255,201,146,.9)}
+body[data-ui-skin="frontier"] #throwAim i{background:rgba(255,201,146,.9);box-shadow:0 54px 0 rgba(255,201,146,.9)}
+body[data-ui-skin="frontier"] .throwHud{border-color:rgba(255,201,146,.5);box-shadow:0 6px 20px rgba(4,12,16,.45),inset 0 0 0 1px rgba(255,201,146,.12)}
+body[data-ui-skin="frontier"] .throwHud[data-kind=fire]{border-color:rgba(255,138,60,.7);box-shadow:0 0 22px rgba(255,138,60,.2),inset 0 0 0 1px rgba(255,160,100,.15)}
+body[data-ui-skin="frontier"] .throwHud[data-kind=flash]{border-color:rgba(207,233,255,.7);box-shadow:0 0 22px rgba(207,233,255,.2),inset 0 0 0 1px rgba(207,233,255,.15)}
+body[data-ui-skin="frontier"] .throwDial{background:conic-gradient(#ffc477 calc(var(--p)*1%),rgba(151,228,210,.12) 0);box-shadow:0 0 16px rgba(255,201,146,.28),inset 0 0 0 1px rgba(255,201,146,.25)}
+body[data-ui-skin="frontier"] .throwDial::before{background:#0d1a20;box-shadow:inset 0 0 0 1px rgba(151,228,210,.16)}
+body[data-ui-skin="frontier"] .throwDial b{color:var(--amber);text-shadow:0 0 10px rgba(255,201,146,.6)}
+body[data-ui-skin="frontier"] .throwDial small{color:var(--dim)}
+body[data-ui-skin="frontier"] .throwHud[data-kind=fire] .throwDial{background:conic-gradient(#ff9a55 calc(var(--p)*1%),rgba(151,228,210,.12) 0);box-shadow:0 0 18px rgba(255,138,60,.4)}
+body[data-ui-skin="frontier"] .throwHud[data-kind=fire] .throwDial b,body[data-ui-skin="frontier"] .throwHud[data-kind=fire] #throwName{color:#ffb27d}
+body[data-ui-skin="frontier"] .throwHud[data-kind=flash] .throwDial{background:conic-gradient(#e6f3ff calc(var(--p)*1%),rgba(151,228,210,.12) 0);box-shadow:0 0 18px rgba(207,233,255,.4)}
+body[data-ui-skin="frontier"] .throwHud[data-kind=flash] .throwDial b,body[data-ui-skin="frontier"] .throwHud[data-kind=flash] #throwName{color:#eef7ff}
+body[data-ui-skin="frontier"] .throwInfo strong{color:var(--amber);text-shadow:0 0 10px rgba(255,201,146,.4)}
+body[data-ui-skin="frontier"] .throwInfo small{color:#ffd2a6}
+
+/* ---- 底部 HUD：生命 / 护甲 / 能量 / 弹药 / 槽位 ---- */
+body[data-ui-skin="frontier"] .hudBottom{text-shadow:0 1px 4px rgba(8,20,26,.9)}
+body[data-ui-skin="frontier"] .vitalTitle,body[data-ui-skin="frontier"] .vitalText{color:var(--dim)}
+body[data-ui-skin="frontier"] .vitalTitle strong{color:var(--cyan);text-shadow:0 0 12px rgba(151,228,210,.55)}
+body[data-ui-skin="frontier"] .vitalText b{color:var(--ink)}
+body[data-ui-skin="frontier"] .bar{background:rgba(9,20,26,.9);border-color:rgba(151,228,210,.22);box-shadow:inset 0 0 0 1px rgba(8,18,24,.8),inset 0 0 8px rgba(0,0,0,.45)}
+body[data-ui-skin="frontier"] .bar i{box-shadow:0 0 10px rgba(151,228,210,.5);transition:width .14s,box-shadow .18s,opacity .18s}
+body[data-ui-skin="frontier"] .health i{background:linear-gradient(90deg,#69c9a4,#99e3bc);box-shadow:0 0 12px rgba(153,227,188,.65)}
+body[data-ui-skin="frontier"] .armor i{background:linear-gradient(90deg,#5ea9e0,#80c5f0);box-shadow:0 0 12px rgba(130,219,255,.6)}
+body[data-ui-skin="frontier"] .energy i{background:linear-gradient(90deg,#ffc477,#ffc992);box-shadow:0 0 12px rgba(255,196,119,.6)}
+body[data-ui-skin="frontier"] .kits{color:#b9e8d0;text-shadow:0 0 8px rgba(151,228,210,.3)}
+body[data-ui-skin="frontier"] .nades{color:#ffd9b0}
+body[data-ui-skin="frontier"] .nades.armed{color:var(--amber);text-shadow:0 0 12px rgba(255,201,146,.6)}
+body[data-ui-skin="frontier"] .controls{color:#e1e7df;background:rgba(16,29,35,.78);box-shadow:inset 0 0 0 1px rgba(151,228,210,.14)}
+body[data-ui-skin="frontier"] .weapon{color:var(--cyan);text-shadow:0 0 12px rgba(151,228,210,.45)}
+body[data-ui-skin="frontier"] .numbers strong{color:#eef9f3;text-shadow:0 0 18px rgba(151,228,210,.45)}
+body[data-ui-skin="frontier"] .numbers span{color:var(--dim)}
+body[data-ui-skin="frontier"] .slots span{border:1px solid var(--fi-line);background:rgba(16,35,40,.7);color:var(--dim);box-shadow:inset 0 0 0 1px rgba(151,228,210,.06);clip-path:polygon(0 0,calc(100% - 4px) 0,100% 4px,100% 100%,4px 100%,0 calc(100% - 4px))}
+body[data-ui-skin="frontier"] .slots .sel{color:var(--cyan);border-color:var(--cyan);background:rgba(151,228,210,.14);box-shadow:inset 0 2px 0 rgba(151,228,210,.7),0 0 14px rgba(151,228,210,.3)}
+body[data-ui-skin="frontier"] .hudMenu{color:var(--cyan);border-color:var(--fi-line);background:rgba(16,35,40,.85);box-shadow:inset 0 0 0 1px rgba(151,228,210,.12),0 0 14px rgba(151,228,210,.15)}
+body[data-ui-skin="frontier"] button:hover:not(:disabled){border-color:var(--cyan);background:#29464a;box-shadow:0 0 16px rgba(151,228,210,.22)}
+body[data-ui-skin="frontier"] .primary{background:#9be1cb;color:#122821;border-color:#9be1cb;box-shadow:0 0 18px rgba(151,228,210,.35),inset 0 1px 0 rgba(255,255,255,.35)}
+body[data-ui-skin="frontier"] .primary:hover:not(:disabled){color:#0d201c;background:#c0f4e3;box-shadow:0 0 24px rgba(151,228,210,.55)}
+body[data-ui-skin="frontier"] .textButton{color:var(--cyan)}
+body[data-ui-skin="frontier"] .textButton:hover:not(:disabled){color:#d6fff2}
+body[data-ui-skin="frontier"] .muted{color:var(--dim)}
+body[data-ui-skin="frontier"] input,body[data-ui-skin="frontier"] select,body[data-ui-skin="frontier"] button{border-color:var(--fi-line);background:rgba(18,31,34,.88);box-shadow:inset 0 0 0 1px rgba(151,228,210,.06)}
+body[data-ui-skin="frontier"] input:focus,body[data-ui-skin="frontier"] select:focus{outline:2px solid var(--cyan);outline-offset:2px;box-shadow:0 0 16px rgba(151,228,210,.25)}
+
+/* ---- 菜单面板 / 天赋按钮 / 键位 / 房间列表 / 地图 ---- */
+body[data-ui-skin="frontier"] .modal{background:rgba(9,20,26,.86)}
+body[data-ui-skin="frontier"] .panel header .eyebrow,body[data-ui-skin="frontier"] .compact .eyebrow{color:var(--cyan)}
+body[data-ui-skin="frontier"] .panel h2{color:#eef9f3;text-shadow:0 0 20px rgba(140,230,232,.25)}
+body[data-ui-skin="frontier"] .panel nav{border-color:var(--fi-line)}
+body[data-ui-skin="frontier"] .panel nav button.sel{color:var(--cyan);border-color:var(--cyan);text-shadow:0 0 12px rgba(151,228,210,.5)}
+body[data-ui-skin="frontier"] .talents button{background:rgba(18,34,40,.85);border:1px solid var(--fi-line);box-shadow:inset 0 2px 0 rgba(151,228,210,.4),inset 0 0 0 1px rgba(151,228,210,.06);clip-path:polygon(0 0,calc(100% - 6px) 0,100% 6px,100% 100%,6px 100%,0 calc(100% - 6px))}
+body[data-ui-skin="frontier"] .talents button:hover:not(:disabled){border-color:var(--cyan);box-shadow:inset 0 2px 0 rgba(151,228,210,.8),0 0 22px rgba(151,228,210,.3)}
+body[data-ui-skin="frontier"] .talents strong{color:var(--cyan);text-shadow:0 0 12px rgba(151,228,210,.4)}
+body[data-ui-skin="frontier"] .talents small{color:var(--dim)}
+body[data-ui-skin="frontier"] .keybinds{border-color:var(--fi-line)}
+body[data-ui-skin="frontier"] .keybinds button{color:var(--ink);font-family:var(--mono)}
+body[data-ui-skin="frontier"] .keybinds button.listening{color:var(--amber);border-color:var(--amber);box-shadow:0 0 16px rgba(255,201,146,.35);animation:fi-pulse 1.5s ease-in-out infinite}
+body[data-ui-skin="frontier"] .settingsGrid input[type=range],body[data-ui-skin="frontier"] #editBar input[type=range],body[data-ui-skin="frontier"] .touchSizeRow input[type=range]{accent-color:var(--cyan)}
+body[data-ui-skin="frontier"] .intel div{border-color:var(--fi-line)}
+body[data-ui-skin="frontier"] .touchLayoutBox{border-color:var(--fi-line)}
+body[data-ui-skin="frontier"] .roomPanel{border-color:var(--fi-line)}
+body[data-ui-skin="frontier"] .roomHead{color:var(--cyan);text-shadow:0 0 10px rgba(151,228,210,.35)}
+body[data-ui-skin="frontier"] .roomItem{background:rgba(16,35,40,.72);border:1px solid var(--fi-line);box-shadow:inset 0 0 0 1px rgba(151,228,210,.05);clip-path:polygon(0 0,calc(100% - 5px) 0,100% 5px,100% 100%,5px 100%,0 calc(100% - 5px))}
+body[data-ui-skin="frontier"] .roomItem:hover:not(:disabled){border-color:var(--cyan);box-shadow:0 0 18px rgba(151,228,210,.25)}
+body[data-ui-skin="frontier"] .roomItem strong{color:var(--ink);font-family:var(--mono)}
+body[data-ui-skin="frontier"] .roomItem em{color:var(--cyan)}
+body[data-ui-skin="frontier"] .roomItem:disabled em{color:var(--soft)}
+body[data-ui-skin="frontier"] .playTab.sel{background:rgba(151,228,210,.16);border-color:var(--cyan);box-shadow:inset 0 2px 0 rgba(151,228,210,.7),0 0 16px rgba(151,228,210,.22)}
+body[data-ui-skin="frontier"] .playTab.sel span{color:var(--cyan)}
+body[data-ui-skin="frontier"] .wideAction,body[data-ui-skin="frontier"] .lobbyActions button{border-color:var(--fi-line);box-shadow:inset 0 2px 0 rgba(151,228,210,.35)}
+body[data-ui-skin="frontier"] .wideAction i{color:var(--cyan)}
+body[data-ui-skin="frontier"] #editBar{background:rgba(12,24,30,.95);border-color:var(--fi-line);box-shadow:inset 0 0 0 1px rgba(151,228,210,.12),0 0 22px rgba(5,18,22,.6)}
+body[data-ui-skin="frontier"] #lobbyStatus.error{color:var(--amber);text-shadow:0 0 12px rgba(255,201,146,.4)}
+
+/* ---- toast / prompt / 版本号 / FPS ---- */
+body[data-ui-skin="frontier"] .toast{color:var(--amber);border-color:rgba(255,201,146,.45);box-shadow:inset 0 2px 0 rgba(255,201,146,.6),0 0 26px rgba(255,201,146,.18);text-shadow:0 0 10px rgba(255,201,146,.4)}
+body[data-ui-skin="frontier"] .toast.on{opacity:1}
+body[data-ui-skin="frontier"] .prompt{color:#eaf1eb;border-color:var(--fi-line);box-shadow:inset 0 2px 0 rgba(151,228,210,.6),0 0 22px rgba(151,228,210,.15)}
+body[data-ui-skin="frontier"] .prompt kbd{color:var(--cyan);font-family:var(--mono);text-shadow:0 0 10px rgba(151,228,210,.5)}
+body[data-ui-skin="frontier"] .build{color:#d7ebe5;opacity:.8;text-shadow:0 0 10px rgba(151,228,210,.5),0 1px 2px #000}
+body[data-ui-skin="frontier"] .fps{color:#9df6c9;text-shadow:0 0 10px rgba(151,228,210,.55),0 1px 2px #000;font-family:var(--mono)}
+body[data-ui-skin="frontier"] .fps.low{color:#ffb27a;text-shadow:0 0 12px rgba(255,178,122,.6),0 1px 2px #000}
+
+/* ---- 触屏操作层：只做视觉，不改几何布局 ---- */
+body[data-ui-skin="frontier"] #joy{border-color:rgba(151,228,210,.42);background:radial-gradient(circle,rgba(16,35,42,.3),rgba(16,35,42,.62)),repeating-linear-gradient(0deg,transparent 0 4px,rgba(151,228,210,.05) 4px 5px);box-shadow:inset 0 0 18px rgba(0,0,0,.28),0 0 18px rgba(151,228,210,.12)}
+body[data-ui-skin="frontier"] #joy.active{border-color:rgba(151,228,210,.88);box-shadow:inset 0 0 20px rgba(151,228,210,.18),0 0 24px rgba(151,228,210,.3)}
+body[data-ui-skin="frontier"] #joyKnob{background:radial-gradient(circle at 35% 30%,#cdf6e8,#7cc7b5);box-shadow:0 2px 10px rgba(0,0,0,.45),0 0 16px rgba(151,228,210,.45)}
+body[data-ui-skin="frontier"] .tbtn{color:#e3f2ee;border:1px solid rgba(151,228,210,.34);background:radial-gradient(circle at 50% 35%,rgba(22,44,50,.78),rgba(15,31,38,.7));box-shadow:inset 0 0 0 1px rgba(151,228,210,.1),0 0 14px rgba(5,18,22,.5);text-shadow:0 0 8px rgba(151,228,210,.4),0 1px 2px #000;transition:background .08s,border-color .08s,box-shadow .18s,opacity .18s}
+body[data-ui-skin="frontier"] .tbtn:hover:not(:disabled),body[data-ui-skin="frontier"] .tbtn:focus-visible{background:radial-gradient(circle at 50% 35%,rgba(22,44,50,.82),rgba(15,31,38,.74));border-color:rgba(151,228,210,.5);color:#e3f2ee;box-shadow:0 0 16px rgba(151,228,210,.28)}
+body[data-ui-skin="frontier"] .tbtn.down,body[data-ui-skin="frontier"] .tbtn.down:hover:not(:disabled){background:rgba(151,228,210,.34);border-color:var(--cyan);color:#fff;box-shadow:inset 0 0 0 1px rgba(151,228,210,.5),0 0 22px rgba(151,228,210,.55)}
+body[data-ui-skin="frontier"] .tbtn.on{border-color:var(--amber);color:var(--amber);background:rgba(255,201,146,.18);box-shadow:0 0 22px rgba(255,201,146,.35),inset 0 0 0 1px rgba(255,201,146,.25)}
+body[data-ui-skin="frontier"] .tbtn.empty{opacity:.42}
+body[data-ui-skin="frontier"] .tbtn.fire{background:radial-gradient(circle at 50% 35%,rgba(255,120,94,.34),rgba(255,120,94,.22));border-color:rgba(255,150,120,.72);color:#ffe6df;box-shadow:inset 0 0 0 1px rgba(255,150,120,.25),0 0 24px rgba(255,120,94,.3)}
+body[data-ui-skin="frontier"] .tbtn.fire.down,body[data-ui-skin="frontier"] .tbtn.fire.down:hover:not(:disabled){background:rgba(255,120,94,.56);border-color:#ffd2c4;color:#fff;box-shadow:0 0 30px rgba(255,150,120,.6)}
+body[data-ui-skin="frontier"] .tbtn[data-touch=ads]{border-color:rgba(151,228,210,.6);color:var(--cyan);box-shadow:0 0 18px rgba(151,228,210,.25)}
+body[data-ui-skin="frontier"] .tbtn[data-touch=ads].on{border-color:var(--amber);color:var(--amber);background:rgba(255,201,146,.16)}
+body[data-ui-skin="frontier"] .tbtn[data-touch=molotov]{border-color:rgba(255,160,100,.6);color:#ffd3ad;box-shadow:0 0 16px rgba(255,138,60,.2)}
+body[data-ui-skin="frontier"] .tbtn[data-touch=flash]{border-color:rgba(255,245,200,.6);color:#fff6d8;box-shadow:0 0 16px rgba(255,245,200,.2)}
+body[data-ui-skin="frontier"] .tbtn[data-touch=cancel]{border-color:rgba(255,150,130,.55);color:#ffd0c6}
+body[data-ui-skin="frontier"] .tbtn[data-touch=cancel].on{opacity:1;border-color:var(--amber);color:var(--amber);background:rgba(255,201,146,.18);box-shadow:0 0 22px rgba(255,201,146,.35)}
+body[data-ui-skin="frontier"].editTouch .tbtn{border:1px dashed var(--cyan);background:rgba(15,31,38,.88);opacity:.96}
+body[data-ui-skin="frontier"].editTouch .tbtn.dragging{border-style:solid;border-color:var(--amber);background:rgba(255,201,146,.24);box-shadow:0 0 24px rgba(255,201,146,.45)}
+body[data-ui-skin="frontier"].editTouch .tbtn.fire.dragging{background:rgba(255,120,94,.56)}
+body[data-ui-skin="frontier"].editTouch #touchUI::before{background:rgba(8,15,20,.5)}
+
+/* ---- 响应式 / 触屏：仅视觉，不动几何 ---- */
+@media (max-width:780px){
+body[data-ui-skin="frontier"] .mission,body[data-ui-skin="frontier"] .vitals,body[data-ui-skin="frontier"] .loadout{background-color:rgba(16,30,36,.92)}
+body[data-ui-skin="frontier"] .hudBottom{text-shadow:0 1px 5px rgba(8,20,26,.95)}
+body[data-ui-skin="frontier"] .toast{box-shadow:inset 0 2px 0 rgba(255,201,146,.6),0 0 18px rgba(255,201,146,.2)}
+}
+body[data-ui-skin="frontier"].touch .vitals,body[data-ui-skin="frontier"].touch .loadout{background:rgba(16,33,41,.88);box-shadow:inset 0 2px 0 rgba(151,228,210,.5),inset 0 0 0 1px rgba(151,228,210,.08)}
+body[data-ui-skin="frontier"].touch .mission{background:linear-gradient(90deg,rgba(13,26,33,.95),rgba(13,26,33,.5))}
+body[data-ui-skin="frontier"].touch #minimap{background:rgba(12,24,30,.9);box-shadow:inset 0 0 0 1px rgba(151,228,210,.14),0 0 16px rgba(151,228,210,.2)}
+body[data-ui-skin="frontier"].touch .toast{box-shadow:inset 0 2px 0 rgba(255,201,146,.6),0 0 20px rgba(255,201,146,.25)}
+body[data-ui-skin="frontier"].touch .prompt{box-shadow:inset 0 2px 0 rgba(151,228,210,.6),0 0 18px rgba(151,228,210,.2)}
+body[data-ui-skin="frontier"].touch .tbtn{box-shadow:inset 0 0 0 1px rgba(151,228,210,.12),0 0 12px rgba(5,18,22,.55)}
+body[data-ui-skin="frontier"].touch .numbers strong{text-shadow:0 0 16px rgba(151,228,210,.5)}
+body[data-ui-skin="frontier"].touch .panel{background-color:rgba(16,30,36,.94)}
+
+@keyframes fi-pulse{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes fi-glow{0%,100%{box-shadow:0 0 7px rgba(151,228,210,.35)}50%{box-shadow:0 0 19px rgba(151,228,210,.85)}}

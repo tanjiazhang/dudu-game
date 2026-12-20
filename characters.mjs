@@ -42,6 +42,8 @@ export function applyWeaponStyle(root,style){
  return count;
 }
 const stages=[0xff8e57,0x60e6d9,0xff9b4f,0xd6a0ff,0x7ba7ff];
+// 30 关复用 5 档配色：前 5 关保持原色，之后按 stage%5 循环，stage>=5 不再取到 undefined。
+const stageColor=stage=>stages[((Math.trunc(Number(stage))||0)%5+5)%5];
 const layouts={charge:'prow',shield:'shield',web:'cells',summon:'beacon',crane:'prow',eel:'fins',shock:'cells',fan:'fins',mines:'cells',push:'prow',hook:'tool',leap:'fins',flame:'tool',link:'beacon',molten:'prow',clone:'fins',pierce:'tool',silence:'beacon',flank:'fins',reflect:'shield',gravity:'cells',lock:'tool',twin:'shield',demolish:'tool',latch:'beacon'};
 const group=(parent,x=0,y=0,z=0)=>{const g=new T.Group();g.position.set(x,y,z);parent?.add(g);return g;};
 const element=(parent,geometry,material,x,y,z,w,h,d,rx=0,ry=0,rz=0)=>{const o=new T.Mesh(geometry,material);o.position.set(x,y,z);o.scale.set(w,h,d);o.rotation.set(rx,ry,rz);parent.add(o);return o;};
@@ -55,7 +57,7 @@ function batch(g){
  for(const [m,parts] of byMaterial){const geo=parts.length===1?parts[0]:mergeGeometries(parts);if(parts.length>1)for(const part of parts)part.dispose();geo.computeBoundingSphere();const o=new T.Mesh(geo,m);o.castShadow=true;g.add(o);}
 }
 function palette(style,e,stage){
- const warm=e.ally?(TEAMS[e.team]??TEAMS.blue).color:e.kind==='crawler'?0xa3ee76:e.kind==='boss'?0xff854f:e.elite?stages[stage]:0xeea076;
+ const warm=e.ally?(TEAMS[e.team]??TEAMS.blue).color:e.kind==='crawler'?0xa3ee76:e.kind==='boss'?0xff854f:e.elite?stageColor(stage):0xeea076;
  const color=new T.Color(warm),ghost=e.kind==='cloneDecoy';
  const skin=neutral(color.clone().lerp(new T.Color(style==='voxel'?0x364459:0x172233),e.ally?.66:.77),.64,.27);
  const shell=neutral(e.ally?(style==='voxel'?0xb4bfca:0xd3dbe4):style==='voxel'?0x687482:0x384453,.43,.37);
@@ -327,30 +329,117 @@ export function characterLod(style,e,stage){
  const lod=lodCache.get(key).clone();lod.name=`character-lod-${style}`;return lod;
 }
 
+// frontier 第一人称专用合批：与 batch() 相同的按材质分组/释放流程，但改用专属装甲表面，
+// 使非发光分件的 roughness/metalness 落在 .43-.64/.27-.37，发光识别条保留自身材质。
+function frontierBatch(g,skin){
+ const byMaterial=new Map();
+ for(const o of [...g.children]){if(!o.isMesh)continue;o.updateMatrix();const copy=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();copy.applyMatrix4(o.matrix);const lit=o.material.emissiveIntensity>0&&o.material.emissive.getHex()!==0,m=lit?o.material:skin;
+  if(!lit){const c=o.material.color,col=new Float32Array(copy.attributes.position.count*3);for(let i=0;i<col.length;i+=3){col[i]=c.r;col[i+1]=c.g;col[i+2]=c.b;}copy.setAttribute('color',new T.BufferAttribute(col,3));}
+  const parts=byMaterial.get(m)??[];parts.push(copy);byMaterial.set(m,parts);g.remove(o);
+ }
+ for(const [m,parts] of byMaterial){const geo=parts.length===1?parts[0]:mergeGeometries(parts);if(parts.length>1)for(const part of parts)part.dispose();geo.computeBoundingSphere();const o=new T.Mesh(geo,m);o.castShadow=true;g.add(o);}
+}
+// frontier 第一人称手套：sphere 圆角关节 + 八边倒角 panel 分层壳体、队伍色 trim、青色发光识别条与琥珀警示点。
+// 手指链坐标、finger_*_01/02 命名与返回结构与 glove() 一致，bindFingers/applyFingerMotion 语义不变。
+function frontierGlove(g,m,sign){
+ const F=m.fp,fingers=[];
+ element(g,sphere,F.joint,0,-.012,.030,.116,.108,.082);
+ element(g,panel,F.shellDark,0,.002,.050,.112,.086,.058);
+ element(g,panel,F.shell,0,.014,.084,.102,.068,.030,0,0,sign*.10);
+ element(g,panel,F.shellDark,0,.050,0,.120,.048,.104,0,0,Math.PI/4);
+ element(g,box,F.trim,0,-.026,.084,.060,.018,.014);
+ element(g,box,F.glow,0,.040,.102,.068,.010,.010);
+ element(g,diamond,F.amber,sign*.044,.008,.100,.018,.018,.012);
+ for(const s of [-1,1])element(g,box,F.plate,s*.046,-.024,.068,.012,.050,.012);
+ for(const [i,name] of ['index','middle','ring','pinky','thumb'].entries()){
+  const thumb=name==='thumb',len=[.052,.059,.055,.043,.042][i],x=thumb?sign*(-.052):sign*(i-1.5)*.026;
+  const a=group(g,x,thumb?-.026:-.058,thumb?.009:.017);a.name=`finger_${name}_01`;a.rotation.z=thumb?-sign*.77:sign*(i-1.5)*.047;a.rotation.x=thumb?.40:.04;
+  const b=group(a,0,-len,0);b.name=`finger_${name}_02`;
+  element(a,panel,F.joint,0,-len*.48,0,.023,len,.030);
+  element(a,panel,F.shell,0,-len*.44,.016,.019,len*.78,.014);
+  element(a,box,F.trim,0,-len*.30,.024,.010,len*.28,.006);
+  element(b,panel,F.joint,0,-len*.27,0,.022,len*.57,.027);
+  element(b,panel,F.shellDark,0,-len*.26,.014,.018,len*.46,.012);
+  frontierBatch(a,F.surface);frontierBatch(b,F.surface);
+  fingers.push({name,segments:[a,b],sign:1});
+ }
+ return fingers;
+}
+// frontier 第一人称前臂/上臂：沿局部 -Y 由腕部(y=0)延伸到肘部(y≈-.34)，供 place() 的 segment() 拉伸对齐；
+// 相比原 taper 圆柱略收截面，用分层壳体、切角护腕、散热缝、卡扣、刻线与发光识别条替换纯色大面片。
+function frontierArmSegments(forearm,upper,m,sign){
+ const F=m.fp;
+ element(forearm,panel,F.joint,0,-.17,0,.126,.345,.132);
+ element(forearm,panel,F.shellDark,0,-.166,.010,.120,.300,.124);
+ element(forearm,panel,F.shell,0,-.106,.050,.114,.126,.068);
+ element(forearm,panel,F.shell,0,-.248,.046,.104,.130,.060);
+ element(forearm,panel,F.plate,sign*.056,-.176,.008,.020,.276,.108);
+ element(forearm,panel,F.shellDark,0,-.020,0,.132,.060,.136,0,0,Math.PI/4);
+ element(forearm,diamond,F.plate,0,-.026,.074,.046,.046,.028,0,0,Math.PI/4);
+ element(forearm,box,F.glow,sign*.030,-.176,.090,.014,.212,.012);
+ element(forearm,box,F.teal,-sign*.040,-.176,.086,.010,.186,.011);
+ element(forearm,box,F.trim,0,-.062,.086,.068,.016,.014);
+ element(forearm,box,F.trim,0,-.292,.082,.060,.016,.014);
+ element(forearm,diamond,F.amber,sign*.046,-.074,.094,.022,.022,.014);
+ for(let k=0;k<3;k++)element(forearm,box,F.joint,-sign*.014,-.224+k*.028,.096,.046,.007,.008);
+ element(forearm,box,F.plate,0,-.164,.098,.078,.006,.006);
+ frontierBatch(forearm,F.surface);
+ element(upper,panel,F.joint,0,-.150,0,.132,.320,.140);
+ element(upper,panel,F.shellDark,0,-.152,.010,.126,.280,.128);
+ element(upper,panel,F.shell,0,-.102,.046,.118,.134,.064);
+ element(upper,panel,F.plate,0,-.246,.044,.110,.098,.054);
+ element(upper,panel,F.shellDark,0,-.018,0,.136,.058,.140,0,0,Math.PI/4);
+ element(upper,box,F.glow,sign*.030,-.150,.082,.012,.178,.011);
+ element(upper,box,F.mint,-sign*.036,-.150,.080,.008,.156,.010);
+ element(upper,box,F.trim,0,-.052,.078,.064,.014,.013);
+ element(upper,diamond,F.amber,-sign*.044,-.062,.084,.020,.020,.013);
+ for(let k=0;k<2;k++)element(upper,box,F.joint,0,-.196+k*.030,.080,.050,.006,.008);
+ frontierBatch(upper,F.surface);
+}
 const fpPalettes=new Map();
 export function firstPersonHands(style,team,index){
- const key=`${style}/${team}`,classic=style==='classic',imported=style==='imported',delta=style==='delta';
+ const key=`${style}/${team}`,classic=style==='classic',imported=style==='imported',delta=style==='delta',frontier=style==='frontier';
  if(!fpPalettes.has(key)){
   const m=palette(style,{ally:true,team},0);
   if(classic)for(const material of [m.joint,m.skin,m.shell,m.trim])material.color.setHex(0x202831);
   else if(imported){m.joint.color.setHex(0x262035);m.skin.color.setHex(0x615372);m.shell.color.setHex(0xc8aec0);m.trim.color.setHex(0xffc982);}
   else if(delta){m.joint.color.setHex(0x33382c);m.skin.color.setHex(0x7a7457);m.shell.color.setHex(0xb9ac86);m.trim.color.setHex(0xf5c572);}
+  else if(frontier){
+   // 原创科幻第一人称装甲专用调色：与第三人称 armor() 同一套白/青分层语言，不触碰 palette() 全局分支。
+   const lit=(c,intensity,roughness,metalness)=>new T.MeshStandardMaterial({color:new T.Color(c).multiplyScalar(.58),emissive:c,emissiveIntensity:intensity,roughness,metalness});
+   m.fp=Object.freeze({
+    surface:new T.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.52,metalness:.31}),
+    shell:neutral(0xd3dbe4,.45,.36),shellDark:neutral(0x384453,.56,.34),joint:neutral(0x18212d,.62,.27),
+    plate:neutral(0x9fb0bd,.50,.35),trim:neutral(m.trim.color.getHex(),.53,.31),
+    glow:lit(0x82dbff,.95,.44,.30),teal:lit(0x8ce6e8,.85,.46,.30),mint:lit(0x97e4d2,.80,.48,.29),amber:lit(0xffc477,.92,.43,.27)
+   });
+  }
   fpPalettes.set(key,m);
  }
  const m=fpPalettes.get(key),g=group(),rightHand=group(g),leftHand=group(g),shape=classic?box:style==='voxel'||imported||delta?panel:taper;g.name=`view-hands-${style}`;
  const profile=VIEW_EQUIPMENT_MOTION[index],rightGrip=new T.Vector3().fromArray(profile.main),leftGrip=new T.Vector3().fromArray(profile.support??[-.34,-.18,.22]);
  const rightSocket=group(rightHand,0,-.046,0),leftSocket=group(leftHand,0,-.046,0),anchors=[rightSocket,leftSocket],hands=[rightHand,leftHand],fingerSets=[],forearms=[];
  for(const [i,part] of hands.entries()){
-  const sign=i===0?1:-1,forearm=group(g),upper=group(g);forearms.push({forearm,upper});fingerSets.push(bindFingers(glove(part,m,style,sign)));batch(part);
-  element(forearm,shape,m.joint,0,-.17,0,.146,.35,.154);
-  element(forearm,panel,m.skin,0,-.155,.045,.145,.233,.116);
-  element(forearm,panel,m.shell,0,-.152,.09,.105,.170,.053);
-  element(forearm,box,m.trim,0,-.118,.121,.073,.037,.012);batch(forearm);
-  element(upper,shape,m.joint,0,-.15,0,.156,.32,.167);element(upper,panel,m.skin,0,-.12,.055,.151,.21,.097);batch(upper);
+  const sign=i===0?1:-1,forearm=group(g),upper=group(g);forearms.push({forearm,upper});
+  if(frontier){
+   fingerSets.push(bindFingers(frontierGlove(part,m,sign)));frontierBatch(part,m.fp.surface);
+   frontierArmSegments(forearm,upper,m,sign);
+  }else{
+   fingerSets.push(bindFingers(glove(part,m,style,sign)));batch(part);
+   element(forearm,shape,m.joint,0,-.17,0,.146,.35,.154);
+   element(forearm,panel,m.skin,0,-.155,.045,.145,.233,.116);
+   element(forearm,panel,m.shell,0,-.152,.09,.105,.170,.053);
+   element(forearm,box,m.trim,0,-.118,.121,.073,.037,.012);batch(forearm);
+   element(upper,shape,m.joint,0,-.15,0,.156,.32,.167);element(upper,panel,m.skin,0,-.12,.055,.151,.21,.097);batch(upper);
+  }
  }
  const foreStart=new T.Vector3(),elbow=new T.Vector3(),anchor=new T.Vector3(),axis=new T.Vector3(),offset=new T.Vector3(),down=new T.Vector3(0,-1,0);
  const holdQ=new T.Quaternion().setFromEuler(new T.Euler(-.34,.02,-.07)),inv=new T.Quaternion();
- const prop=group(g);element(prop,panel,m.joint,0,-.028,0,.073,.104,.091);element(prop,panel,m.skin,0,-.02,.047,.060,.081,.019);element(prop,box,m.trim,0,.027,.015,.054,.015,.050);batch(prop);prop.visible=false;
+ const prop=group(g);
+ if(frontier){
+  const F=m.fp;element(prop,panel,F.joint,0,-.028,0,.070,.100,.086);element(prop,panel,F.shell,0,-.022,.044,.058,.078,.018);element(prop,box,F.glow,0,.018,.056,.044,.009,.008);element(prop,box,F.trim,0,.027,.015,.054,.015,.050);frontierBatch(prop,F.surface);
+ }else{element(prop,panel,m.joint,0,-.028,0,.073,.104,.091);element(prop,panel,m.skin,0,-.02,.047,.060,.081,.019);element(prop,box,m.trim,0,.027,.015,.054,.015,.050);batch(prop);}
+ prop.visible=false;
  const rightTarget=new T.Vector3(),leftTarget=new T.Vector3();
  function place(i,target,orientation,carrier){
   const hand=hands[i],socket=anchors[i],{forearm,upper}=forearms[i],sign=i===0?1:-1;

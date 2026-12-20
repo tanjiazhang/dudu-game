@@ -1,12 +1,18 @@
 import * as T from 'three';
-import {builtCharacter,characterVisual,firstPersonHands,loadCharacterAssets,loadDeltaAssets,characterLod,weaponStyle,applyWeaponStyle,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.1710';
+import {builtCharacter,characterVisual,firstPersonHands,loadCharacterAssets,loadDeltaAssets,characterLod,weaponStyle,applyWeaponStyle,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.2350';
 import {createHumanoidRig,createMotionPose,sampleCharacterMotion} from './character-motion.mjs';
-import {makeWorld,makeDuelWorld,mapKey,STANCES,TEAMS,WEAPONS,BUBBLE,aim,rayWorld,partActive,partPosition,clamp} from './world.mjs?v=2026.12.20.1710';
-import {buildRelayScene} from './relay-scene.mjs?v=2026.12.20.1710';
+import {makeWorld,makeDuelWorld,mapKey,STANCES,TEAMS,WEAPONS,BUBBLE,aim,rayWorld,partActive,partPosition,clamp} from './world.mjs?v=2026.12.20.2350';
+import {buildRelayScene} from './relay-scene.mjs?v=2026.12.20.2350';
+import {frontierGunModel,frontierActorWeapons,restoreFrontierWeapons,disposeFrontierWeapons} from './frontier-weapons.mjs?v=2026.12.20.2350';
+import {frontierArcDots,frontierArcDisc,frontierArcRing,frontierSparkGeometry,frontierSparkMaterial,frontierBubbleGeometry,frontierBubbleMaterial,frontierSwingArc,frontierIndicatorRing,frontierMarkerGeometry,frontierTrailMaterial,disposeFrontierFx} from './frontier-fx.mjs?v=2026.12.20.2350';
+import {frontierPickup,frontierNadeModel,frontierNadeWorld,frontierDanger,frontierPad,frontierSlashArc,frontierImpactFx,frontierTracer,frontierMuzzleFlash,frontierCasing,disposeFrontierProps} from './frontier-props.mjs?v=2026.12.20.2350';
+import {frontierMaterials,frontierDecorParts,frontierCrateDetail,disposeFrontierScene} from './frontier-scene.mjs?v=2026.12.20.2350';
 const soft=new T.Vector3(), _p=new T.Vector3(), _q=new T.Vector3(), _d=new T.Vector3();
 const damp=(a,b,dt,k)=>T.MathUtils.lerp(a,b,1-Math.exp(-dt*k));
-const boxGeo=new T.BoxGeometry(1,1,1),ringGeo=new T.RingGeometry(.88,1,28),circleGeo=new T.CircleGeometry(1,28);
-ringGeo.rotateX(-Math.PI/2);circleGeo.rotateX(-Math.PI/2);const thinRingGeo=new T.RingGeometry(.978,1,48);thinRingGeo.rotateX(-Math.PI/2);
+// frontier-fx 共享几何为模块缓存单例（userData.frontierFxShared），已自带 XZ 朝向，勿再 rotateX，
+// 也勿进入 setWorld/fx/pops/casings/clearScene 的 dispose 循环。ringGeo 仅保留给旧 pickup/danger 分支。
+const boxGeo=new T.BoxGeometry(1,1,1),ringGeo=new T.RingGeometry(.88,1,28);
+ringGeo.rotateX(-Math.PI/2);const circleGeo=frontierArcDisc(),thinRingGeo=frontierArcRing();
 const mat=(color,more={})=>new T.MeshStandardMaterial({color,roughness:.84,...more});
 const neon=(c,int=.8)=>mat(c,{emissive:c,emissiveIntensity:int,roughness:.41});
 function texture(base,kind){
@@ -44,11 +50,17 @@ function geometry(parts){const pos=[],normal=[],uv=[],colors=[],indices=[];const
 const addBox=(g,x,y,z,w,h,d,m)=>{const a=new T.Mesh(boxGeo,m);a.position.set(x,y,z);a.scale.set(w,h,d);g.add(a);return a;};
 const ink=mat(0x202831),bone=mat(0x9aa399),metal=mat(0x485967,{metalness:.4}), blue=neon(0x82dbff,.9),signal=neon(0xffc477,.82),green=neon(0x77f6ac,.8);
 const schemes=[0xef8569,0x62d6d8,0xec8450,0xc5a1fd,0x70a8ff];
+// 30 关复用 5 档精英配色：前 5 关逐关对应原色，之后按 stage%5 循环，保证每关都取到有效颜色。
+const scheme=stage=>schemes[((Math.trunc(Number(stage))||0)%5+5)%5];
 const names=['charge','shield','web','summon','crane','eel','shock','fan','mines','push','hook','leap','flame','link','molten','clone','pierce','silence','flank','reflect','gravity','lock','twin','demolish','latch'];
 const actorMaps=new Map();
 function actorMap(key){if(!actorMaps.has(key))actorMaps.set(key,texture(key==='armor'?0xb7bfc4:0x778592,key));return actorMaps.get(key);}
-const flashGeo=new T.OctahedronGeometry(.11,0),swingArcGeo=new T.RingGeometry(.52,.98,20,1,0,Math.PI*.98);swingArcGeo.rotateX(-Math.PI/2);
+const flashGeo=new T.OctahedronGeometry(.11,0),swingArcGeo=frontierSwingArc();
 const addPart=(g,x,y,z,w,h,d,role,style=DEFAULT_CHARACTER_STYLE)=>{const s=weaponStyle(style),a=new T.Mesh(s.geometry,s.materials[role]);a.position.set(x,y,z);a.scale.set(w,h,d);a.userData.wpnRole=role;g.add(a);return a;};
+// 视觉特效上限：弹壳池最多 24 个复用实例；箱体细节 Mesh 上限 24，避免软件渲染下帧率明显下降。
+const CASING_CAP=24,CRATE_DETAIL_CAP=24;
+// 第一人称 frontier 枪口位置（-Z 为枪口方向，与 frontierGunModel 的消焰器末端对齐）。
+const FP_MUZZLES=[[0,.025,-.46],[0,.025,-1.02]];
 function actorWeapons(style){
  const root=new T.Group(),models=[];const mk=()=>{const g=new T.Group();root.add(g);models.push(g);return g;};
  const part=(g,x,y,z,w,h,d,role)=>addPart(g,x,y,z,w,h,d,role,style);
@@ -62,6 +74,16 @@ function actorWeapons(style){
  const flash=new T.Mesh(flashGeo,new T.MeshBasicMaterial({color:0xffe2a8,transparent:true,opacity:0,blending:T.AdditiveBlending,depthWrite:false}));flash.visible=false;root.add(flash);
  return {root,models,muzzles:[[0,.10,-.34],[0,.02,-.85],[0,.05,-.97]],flash};
 }
+// 武器模型按风格分支：frontier 用原创科幻合批，其余 4 套沿用 weaponStyle/applyWeaponStyle 矩阵。
+// 枪口焰全局升级为 frontierMuzzleFlash()：根节点自带 .11 缩放，缩放系数在 render 的特写路径里乘回。
+const actorWeaponKit=(style)=>{
+ const kit=style==='frontier'?frontierActorWeapons():actorWeapons(style);
+ const old=kit.flash;old.removeFromParent();
+ // 普通档旧 flash 用模块共享 flashGeo + 实例材质，只回收材质；frontier 档旧 flash 由 kit.dispose() 回收。
+ if(style!=='frontier')old.material.dispose();
+ const flash=frontierMuzzleFlash();flash.userData.frontierFlash=true;kit.root.add(flash);kit.flash=flash;
+ return kit;
+};
 let rigSurface=null;
 function batchRig(root,own,core,decoy){rigSurface??=mat(0xffffff,{map:actorMap('armor'),vertexColors:true,roughness:.65,metalness:.16});const all=root.children.filter(o=>o.isMesh);
  const jobs=decoy?[...new Set(all.map(o=>o.material))].map(m=>[all.filter(o=>o.material===m),m]):[[all.filter(o=>o.material!==core),rigSurface],[all.filter(o=>o.material===core),core]];
@@ -71,9 +93,9 @@ function batchRig(root,own,core,decoy){rigSurface??=mat(0xffffff,{map:actorMap('
   geo.computeBoundingBox();geo.computeBoundingSphere();own.push(geo);root.remove(...a);root.add(new T.Mesh(geo,material));}}
 function actor(e,stage,style){
  const group=new T.Group(),model=new T.Group(),head=new T.Group(),own=[];group.add(model);model.add(head);head.position.y=1.36;
- const ally=e.ally,crawl=e.kind==='crawler',boss=e.kind==='boss',elite=e.elite;
- const n=Math.max(0,names.indexOf(e.kind)),team=TEAMS[e.team??'monster'],role=ally?team.color:crawl?0x99c75f:elite?schemes[stage]:0xb38c71;
- const arm=mat(role,{map:actorMap('armor'),metalness:.20,roughness:.57}),dark=mat(ally?0x506780:elite?new T.Color(schemes[stage]).multiplyScalar(.43):0x5b575d,{map:actorMap('fiber')}),core=neon(ally?team.color:crawl?0xbaf365:boss?0xff8563:elite?schemes[stage]:0xffbd72,elite?1.16:.71);
+ const ally=e.ally,crawl=e.kind==='crawler',boss=e.kind==='boss',elite=e.elite,hue=scheme(stage);
+ const n=Math.max(0,names.indexOf(e.kind)),team=TEAMS[e.team??'monster'],role=ally?team.color:crawl?0x99c75f:elite?hue:0xb38c71;
+ const arm=mat(role,{map:actorMap('armor'),metalness:.20,roughness:.57}),dark=mat(ally?0x506780:elite?new T.Color(hue).multiplyScalar(.43):0x5b575d,{map:actorMap('fiber')}),core=neon(ally?team.color:crawl?0xbaf365:boss?0xff8563:elite?hue:0xffbd72,elite?1.16:.71);
  const patch=mat(ally?0xe8edf2:0xa4938c,{map:actorMap('armor'),roughness:.56}), plates=ally?metal:ink;own.push(arm,dark,core,patch);
  const legs=[],arms=[],shape=elite?.05*(n%4):0;let wpn=null,arc=null;
  for(const a of [-1,1]){
@@ -87,7 +109,7 @@ function actor(e,stage,style){
  for(const s of [-1,1]){const a=addBox(model,s*.252,1.15,-.238,.19,.24,.095,arm);a.rotation.z=s*.24;addBox(model,s*.23,.84,-.232,.17,.10,.13,patch);addBox(model,s*.309,.75,.015,.12,.16,.24,dark);}
  addBox(head,0,.238,0,.49+shape,.41,.43,arm);addBox(head,0,.223,-.235,.37,.16,.09,ink);addBox(head,0,.315,-.221,.45,.08,.097,plates);addBox(head,0,.109,-.219,.36,.091,.09,plates);
  for(const s of [-1,1]){addBox(head,s*.10,.249,-.284,ally?.15:.082,.044,.039,core);addBox(head,s*.251,.20,-.07,.075,.19,.20,plates);addBox(head,s*.12,.119,-.268,.066,.034,.03,patch);}
- if(ally){addBox(head,0,.413,0,.41,.068,.38,plates);addBox(head,.26,.434,.105,.04,.19,.04,patch);addBox(head,.26,.528,.105,.054,.062,.054,core);addBox(model,0,1.01,.30,.56,.56,.25,ink);for(const x of [-.17,.17]){addBox(model,x,1.00,.449,.15,.39,.07,arm);addBox(model,x,1.09,.491,.095,.14,.03,core);}wpn=actorWeapons(style);wpn.root.position.set(.36,-.42,-.50);wpn.root.rotation.set(.38,-.46,0);arms[1].add(wpn.root);arc=new T.Mesh(swingArcGeo,new T.MeshBasicMaterial({color:0xdff6ff,transparent:true,opacity:0,side:T.DoubleSide,depthWrite:false,blending:T.AdditiveBlending}));arc.position.set(0,1.02,-.12);arc.visible=false;group.add(arc);own.push(arc.material,wpn.flash.material);}
+ if(ally){addBox(head,0,.413,0,.41,.068,.38,plates);addBox(head,.26,.434,.105,.04,.19,.04,patch);addBox(head,.26,.528,.105,.054,.062,.054,core);addBox(model,0,1.01,.30,.56,.56,.25,ink);for(const x of [-.17,.17]){addBox(model,x,1.00,.449,.15,.39,.07,arm);addBox(model,x,1.09,.491,.095,.14,.03,core);}wpn=actorWeaponKit(style);wpn.root.position.set(.36,-.42,-.50);wpn.root.rotation.set(.38,-.46,0);arms[1].add(wpn.root);arc=new T.Mesh(swingArcGeo,new T.MeshBasicMaterial({color:0xdff6ff,transparent:true,opacity:0,side:T.DoubleSide,depthWrite:false,blending:T.AdditiveBlending}));arc.position.set(0,1.02,-.12);arc.visible=false;group.add(arc);own.push(arc.material);own.push(wpn.flash.material);}
  if(elite){for(const x of [-.24,.24]){const a=addBox(model,x,1.9,.03,.15,.26+shape,.14,metal);a.rotation.z=x>0?-.22:.22;}addBox(model,0,1.01,.27,.4,.48,.18,dark);addBox(model,0,1.13,.39,.26,.16,.07,core);}
  if(e.kind==='shield'||e.kind==='reflect'){const shield=addBox(model,-.52,1.12,-.37,.70,1.19,.15,metal);addBox(model,-.52,1.1,-.46,.60,.13,.041,core);shield.rotation.z=.12;}
  if(['web','mines','gravity','shock'].includes(e.kind)){for(const x of [-.38,.38])addBox(model,x,1.41,.25,.23,.54,.23,core);}
@@ -98,12 +120,21 @@ function actor(e,stage,style){
  else if(!ally)model.scale.y=.85;
  if(e.kind==='cloneDecoy'){for(const m of [arm,dark,core])Object.assign(m,{transparent:true,opacity:.31,depthWrite:false});}
  if(crawl){for(const s of [-1,1]){addBox(arms[s===1?1:0],s*.22,-.28,-.1,.28,.45,.26,arm);addBox(head,s*.252,.13,-.30,.091,.11,.23,patch);}}
- const indicator=new T.Mesh(ringGeo,new T.MeshBasicMaterial({color:ally?team.color:elite?schemes[stage]:0xff825c,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));indicator.scale.setScalar(boss?1.5:.77);indicator.position.y=.035;group.add(indicator);own.push(indicator.material);
- let marker=null;if(ally){const geo=new T.BufferGeometry().setFromPoints((e.team==='red'?[[0,.22,0],[-.17,-.11,0],[.17,-.11,0]]:[[0,.20,0],[-.15,0,0],[0,-.20,0],[.15,0,0]]).map(v=>new T.Vector3(...v)));geo.setIndex(e.team==='red'?[0,1,2]:[0,1,2,0,2,3]);const m=new T.MeshBasicMaterial({color:team.color,side:T.DoubleSide});marker=new T.Mesh(geo,m);marker.position.y=2.12;group.add(marker);own.push(geo,m);}
+ const indicator=new T.Mesh(frontierIndicatorRing(),new T.MeshBasicMaterial({color:ally?team.color:elite?hue:0xff825c,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));indicator.scale.setScalar(boss?1.5:.77);indicator.position.y=.035;group.add(indicator);own.push(indicator.material);
+ let marker=null;if(ally){const geo=frontierMarkerGeometry(e.team==='red'?'red':'blue'),m=new T.MeshBasicMaterial({color:team.color,side:T.DoubleSide});marker=new T.Mesh(geo,m);marker.position.y=2.12;group.add(marker);own.push(geo,m);}
  for(const rig of [model,head,...legs,...arms])batchRig(rig,own,core,e.kind==='cloneDecoy');
  const lod=new T.Group();group.add(lod);lod.visible=false;addBox(lod,0,1.10,0,.76,.75,.46,arm);addBox(lod,0,1.63,0,.51,.42,.43,arm);for(const s of [-1,1]){addBox(lod,s*.23,.37,0,.33,.75,.35,dark);addBox(lod,s*.52,1.03,0,.22,.52,.32,dark);}batchRig(lod,own,core,false);if(crawl)lod.scale.y=.45;else if(!elite&&!ally)lod.scale.y=.85;
  group.traverse(a=>{if(a.isMesh&&a!==indicator&&a!==marker){a.castShadow=true;a.receiveShadow=false;}});
- return {group,model,lod,head,legs,arms,indicator,marker,core,last:new T.Vector3(Infinity,0,0),gait:0,speed:0,phase:n*.37,own,weaponRoot:wpn?.root??null,weapons:wpn?.models??null,muzzles:wpn?.muzzles??null,flash:wpn?.flash??null,arc,wid:-1,kick:0,swing:0,swingDir:1,reloadMix:0,reloadP:0};
+ return {group,model,lod,head,legs,arms,indicator,marker,core,last:new T.Vector3(Infinity,0,0),gait:0,speed:0,phase:n*.37,own,weaponRoot:wpn?.root??null,weapons:wpn?.models??null,muzzles:wpn?.muzzles??null,flash:wpn?.flash??null,wpnStyle:style,weaponDispose:wpn?.dispose??null,arc,wid:-1,kick:0,swing:0,swingDir:1,reloadMix:0,reloadP:0};
+}
+// 切风格时替换已存在实体的第三人称武器，同步 muzzles/models/flash 并回收旧 kit。
+function swapActorWeapons(a,style){
+ if(a.wpnStyle===style)return;
+ const old=a.weaponRoot;
+ if(old){old.removeFromParent();a.weaponDispose?.();if(a.flash?.material){const i=a.own.indexOf(a.flash.material);if(i>=0)a.own.splice(i,1);a.flash.material.dispose();}}
+ const kit=actorWeaponKit(style);kit.root.position.set(.36,-.42,-.50);kit.root.rotation.set(.38,-.46,0);
+ Object.assign(a,{weaponRoot:kit.root,weapons:kit.models,muzzles:kit.muzzles,flash:kit.flash,wpnStyle:style,weaponDispose:kit.dispose??null,wid:-1,kick:0,swing:0});
+ a.own.push(kit.flash.material);
 }
 const kinds={health:0x78f6a6,ammo:0xf9bc62,armor:0x71dfff};
 function pickup(kind){const g=new T.Group(),m=neon(kinds[kind],.9);addBox(g,0,0,0,.42,.30,.32,ink);addBox(g,0,.14,0,.44,.10,.34,m);
@@ -117,7 +148,7 @@ function danger(h){const g=new T.Group(),col=heat[h.kind]??0xff703c;
  else {const a=new T.Mesh(circleGeo,fill),b=new T.Mesh(ringGeo,rim);a.scale.setScalar(h.rad);b.scale.setScalar(h.rad);b.position.y=.012;g.add(a,b);}
  if(h.hp){const a=addBox(g,0,.32,0,.43,.57,.43,neon(col,.92));a.rotation.y=.75;g.userData.marker=a;}
  return {g,fill,rim};}
-function clearScene(obj){const g=new Set(),m=new Set();obj.traverse(o=>{if(o.geometry&&o.geometry!==boxGeo&&o.geometry!==circleGeo&&o.geometry!==ringGeo)g.add(o.geometry);if(o.material&&o.userData.dispose)m.add(o.material);});for(const o of g)o.dispose();for(const o of m)o.dispose();}
+function clearScene(obj){const g=new Set(),m=new Set();obj.traverse(o=>{if(o.geometry&&o.geometry!==boxGeo&&o.geometry!==ringGeo&&!o.geometry.userData.frontierFxShared)g.add(o.geometry);if(o.material&&o.userData.dispose)m.add(o.material);});for(const o of g)o.dispose();for(const o of m)o.dispose();}
 function gunModel(i,style){const g=new T.Group(),part=(x,y,z,w,h,d,role)=>addPart(g,x,y,z,w,h,d,role,style);
  if(i===2){part(0,-.03,.05,.14,.19,.36,'grip');part(0,.02,-.21,.23,.085,.085,'barrel');part(0,.032,-.52,.12,.082,.62,'barrel');part(-.05,.076,-.50,.05,.032,.60,'edge');part(.06,.032,-.51,.022,.075,.55,'barrel');part(0,.04,-.86,.075,.08,.11,'barrel');g.scale.setScalar(1.16);}
  else{const isR=i===1,L=isR?.86:.41;part(0,0,-L*.28,.17,.19,L,'frame');part(0,.095,-L*.30,.174,.104,L*.91,'grip');part(0,-.14,.05,.15,.27,.21,'grip');part(0,.03,-L*.85,.083,.085,isR?.41:.14,'barrel');part(0,.158,-L*.68,.045,.045,.07,'edge');if(isR){part(0,.19,-.21,.09,.13,.15,'barrel');part(0,.255,-.23,.15,.147,.40,'grip');part(0,.255,-.442,.108,.103,.027,'accent');part(0,.04,.34,.19,.22,.34,'grip');}else part(0,.14,.033,.116,.04,.081,'barrel');}
@@ -144,7 +175,9 @@ function updateActorVisual(a,e,stage,style){
  }
  if(style==='classic')a.visual=a.legacy;
  else {a.visual=characterVisual(style,e,stage)??builtCharacter('frontier',e,stage);for(const node of a.classicParts)node.visible=false;a.model.add(a.visual.root);}
- if(a.weaponRoot){a.visual.weaponHand.add(a.weaponRoot);applyWeaponStyle(a.weaponRoot,style);}
+ if(a.weaponRoot){swapActorWeapons(a,style);a.visual.weaponHand.add(a.weaponRoot);
+  // frontier 合批几何被 applyWeaponStyle 换成单个 panel，故该档跳过并恢复合批资源。
+  if(style==='frontier')restoreFrontierWeapons(a.weaponRoot);else applyWeaponStyle(a.weaponRoot,style);}
 }
 export class View{
  constructor(canvas){
@@ -153,30 +186,47 @@ export class View{
   this.scene=new T.Scene();this.camera=new T.PerspectiveCamera(74,1,.055,155);this.scene.add(this.camera);
   this.hemi=new T.HemisphereLight(0xc6e2ff,0x776151,2.04);this.scene.add(this.hemi);
   this.sun=new T.DirectionalLight(0xffdfc1,2.55);this.sun.position.set(-19,31,15);this.sun.target.position.set(0,3,0);this.sun.castShadow=true;this.sun.shadow.mapSize.set(1536,1536);Object.assign(this.sun.shadow.camera,{left:-31,right:31,top:31,bottom:-31,near:1,far:100});this.sun.shadow.normalBias=.073;this.sun.shadow.bias=-.00022;this.sun.shadow.radius=2;this.scene.add(this.sun,this.sun.target);
-  this.lamps=[];for(let i=0;i<6;i++){const l=new T.PointLight(0xffaa70,46,12,1.34);this.lamps.push(l);this.scene.add(l);}
+  // 灯池预建 5 层×2 侧；setWorld 按 topo.levels 隐藏多余灯，第 1 关仍只用前 6 盏且逐字段一致。
+  this.lamps=[];for(let i=0;i<10;i++){const l=new T.PointLight(0xffaa70,46,12,1.34);this.lamps.push(l);this.scene.add(l);}
   this.spot=new T.SpotLight(0xffd09a,62,20,Math.PI*.36,.76,1.28);this.spot.castShadow=true;this.spot.shadow.mapSize.set(768,768);this.spot.shadow.normalBias=.035;this.spot.shadow.bias=-.00026;this.scene.add(this.spot,this.spot.target);
-  this.fp=new T.Group();this.camera.add(this.fp);this.guns=[0,1,2].map(i=>gunModel(i,DEFAULT_CHARACTER_STYLE));this.fp.add(...this.guns);this.entities=new Map();this.pickups=new Map();this.haz=new Map();this.nades=new Map();this.fx=[];this.pops=[];this.dynamic=new Map();this.recoil=0;this.swing=0;this.swingDir=1;this.lastTime=0;this.size=[0,0];
-  const slashGeo=new T.RingGeometry(.16,.47,20,1,Math.PI*.12,Math.PI*.86);
-  this.slashArc=new T.Mesh(slashGeo,new T.MeshBasicMaterial({color:0xdff6ff,transparent:true,opacity:0,side:T.DoubleSide,depthWrite:false,depthTest:false,blending:T.AdditiveBlending}));this.slashArc.position.set(0,-.03,-.72);this.slashArc.visible=false;this.camera.add(this.slashArc);
-  this.held=new T.Group();this.fp.add(this.held);this.heldModels=[0,1,2].map(i=>nadeModel(i,DEFAULT_CHARACTER_STYLE));for(const g of this.heldModels){g.visible=false;this.held.add(g);}this.heldKind=0;this.armMix=0;this.throwMix=0;
+  this.fp=new T.Group();this.camera.add(this.fp);this.guns=[0,1,2].map(i=>gunModel(i,DEFAULT_CHARACTER_STYLE));this.fp.add(...this.guns);this.frontierGuns=[0,1,2].map(frontierGunModel);this.fp.add(...this.frontierGuns);
+  // 第一人称枪口焰挂在 fp（与枪共用 carrier），不属任何一把枪，syncFpGuns/applyWeaponStyle 均不触碰，也不进 fx 的 dispose 循环。
+  this.fpFlash=frontierMuzzleFlash();this.fpFlash.material.depthTest=false;this.fpFlash.renderOrder=6;this.fp.add(this.fpFlash);this.fpFlashLife=0;this.fpFlashWid=0;
+  this.syncFpGuns();this.entities=new Map();this.pickups=new Map();this.haz=new Map();this.nades=new Map();this.fx=[];this.pops=[];this.casings=[];this.dynamic=new Map();this.recoil=0;this.swing=0;this.swingDir=1;this.lastTime=0;this.size=[0,0];
+  this.slashArc=frontierSlashArc();this.slashArc.position.set(0,-.03,-.72);this.slashArc.visible=false;this.camera.add(this.slashArc);
+  this.held=new T.Group();this.fp.add(this.held);this.heldModels=[0,1,2].map(frontierNadeModel);for(const g of this.heldModels){g.visible=false;this.held.add(g);}this.heldKind=0;this.armMix=0;this.throwMix=0;
   this.arcGroup=new T.Group();this.arcGroup.visible=false;this.scene.add(this.arcGroup);
-  this.arcDots=new T.InstancedMesh(new T.SphereGeometry(1,8,6),new T.MeshBasicMaterial({color:0xffc08a,transparent:true,opacity:.95,depthWrite:false}),120);this.arcDots.frustumCulled=false;this.arcDots.instanceMatrix.setUsage(T.DynamicDrawUsage);this.arcDots.count=0;this.arcGroup.add(this.arcDots);
-  this.arcLineMat=new T.LineBasicMaterial({color:0xffc08a,transparent:true,opacity:.2,depthWrite:false});this.arcLine=new T.Line(new T.BufferGeometry(),this.arcLineMat);this.arcLine.geometry.setAttribute('position',new T.BufferAttribute(new Float32Array(256*3),3).setUsage(T.DynamicDrawUsage));this.arcLine.geometry.setDrawRange(0,0);this.arcLine.frustumCulled=false;this.arcGroup.add(this.arcLine);
-  const arcMat=()=>new T.MeshBasicMaterial({color:0xffb066,transparent:true,opacity:.8,depthWrite:false,side:T.DoubleSide});
-  this.arcGround=new T.Group();this.arcDisc=new T.Mesh(circleGeo,arcMat());this.arcDisc.material.opacity=.04;this.arcRing=new T.Mesh(thinRingGeo,arcMat());this.arcRing.material.opacity=.72;this.arcPulse=new T.Mesh(thinRingGeo,arcMat());this.arcGround.add(this.arcDisc,this.arcRing,this.arcPulse);this.arcGroup.add(this.arcGround);this.arcAir=new T.Mesh(thinRingGeo,arcMat());this.arcAir.material.opacity=.75;this.arcGroup.add(this.arcAir);
+  // 投掷预览改为低不透明度全息环：细环 + 扫描环脉动，避免大面积实色圆盘压住场景。
+  this.arcDots=new T.InstancedMesh(frontierArcDots(),new T.MeshBasicMaterial({color:0xffc08a,transparent:true,opacity:.58,depthWrite:false,blending:T.AdditiveBlending}),120);this.arcDots.frustumCulled=false;this.arcDots.instanceMatrix.setUsage(T.DynamicDrawUsage);this.arcDots.count=0;this.arcGroup.add(this.arcDots);
+  this.arcLineMat=frontierTrailMaterial(0xffc08a);this.arcLineMat.opacity=.14;this.arcLine=new T.Line(new T.BufferGeometry(),this.arcLineMat);this.arcLine.geometry.setAttribute('position',new T.BufferAttribute(new Float32Array(256*3),3).setUsage(T.DynamicDrawUsage));this.arcLine.geometry.setDrawRange(0,0);this.arcLine.frustumCulled=false;this.arcGroup.add(this.arcLine);
+  const arcMat=()=>new T.MeshBasicMaterial({color:0xffb066,transparent:true,opacity:.3,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending});
+  this.arcGround=new T.Group();this.arcDisc=new T.Mesh(frontierArcDisc(),arcMat());this.arcDisc.material.opacity=.012;this.arcRing=new T.Mesh(frontierArcRing(),arcMat());this.arcRing.material.opacity=.32;this.arcPulse=new T.Mesh(frontierArcRing(),arcMat());
+  this.arcGrid=[.34,.67].map(()=>{const m=new T.Mesh(frontierArcRing(),arcMat());m.material.opacity=.05;this.arcGround.add(m);return m;});
+  this.arcGround.add(this.arcDisc,this.arcRing,this.arcPulse);this.arcGroup.add(this.arcGround);this.arcAir=new T.Mesh(frontierArcRing(),arcMat());this.arcAir.material.opacity=.18;this.arcGroup.add(this.arcAir);
   this.setWorld(0);
-  this.bulletTrails=new Map();for(const team of Object.keys(TEAMS)){const g=new T.BufferGeometry(),a=new T.BufferAttribute(new Float32Array(256*6),3).setUsage(T.DynamicDrawUsage);g.setAttribute('position',a);g.setDrawRange(0,0);const line=new T.LineSegments(g,new T.LineBasicMaterial({color:TEAMS[team].color,transparent:true,opacity:.98}));line.frustumCulled=false;this.scene.add(line);const heads=new T.InstancedMesh(boxGeo,new T.MeshBasicMaterial({color:team==='monster'?0xffddb2:team==='blue'?0xcaf3ff:0xffbcb2}),256);heads.count=0;heads.frustumCulled=false;heads.instanceMatrix.setUsage(T.DynamicDrawUsage);this.scene.add(heads);this.bulletTrails.set(team,{g,a,heads,n:0});}
+  this.bulletTrails=new Map();for(const team of Object.keys(TEAMS)){const g=new T.BufferGeometry(),a=new T.BufferAttribute(new Float32Array(256*6),3).setUsage(T.DynamicDrawUsage);g.setAttribute('position',a);g.setDrawRange(0,0);const lineMat=frontierTrailMaterial(TEAMS[team].color);lineMat.opacity=.98;const line=new T.LineSegments(g,lineMat);line.frustumCulled=false;this.scene.add(line);const heads=new T.InstancedMesh(frontierTracer(),new T.MeshBasicMaterial({color:team==='monster'?0xffddb2:team==='blue'?0xcaf3ff:0xffbcb2}),256);heads.count=0;heads.frustumCulled=false;heads.instanceMatrix.setUsage(T.DynamicDrawUsage);this.scene.add(heads);this.bulletTrails.set(team,{g,a,heads,n:0});}
   this.bulletMatrix=new T.Matrix4();
-  this.bubbleGeo=new T.SphereGeometry(1,14,10);
-  this.bubbles=new T.InstancedMesh(this.bubbleGeo,new T.MeshStandardMaterial({color:0xcdf4ff,emissive:0x4fc6f2,emissiveIntensity:1.05,roughness:.12,metalness:0,transparent:true,opacity:.85,depthWrite:false,side:T.DoubleSide}),256);
+  this.bubbleGeo=frontierBubbleGeometry();
+  // 敌方弹幕贴近镜头时曾是灰白硬边大圆盘：改成低不透明度加色全息泡，保留弹体可读但不遮挡场景。
+  this.bubbles=new T.InstancedMesh(this.bubbleGeo,frontierBubbleMaterial(),256);
   this.bubbles.count=0;this.bubbles.frustumCulled=false;this.bubbles.instanceMatrix.setUsage(T.DynamicDrawUsage);this.bubbles.renderOrder=5;this.scene.add(this.bubbles);
   this.quality('low');
+  // 只读诊断钩子，供无头浏览器/CDP 验收（不改变任何玩法状态）。
+  if(typeof window!=='undefined')window.__renderStats=()=>({crateDetails:this.map?.userData.crateDetails??0,
+   casings:this.casings.length,casingsActive:this.casings.filter(c=>c.on).length,
+   flashScales:[...this.entities.values()].map(a=>a.flash?.scale.x??null).filter(v=>v!==null),
+   bubbles:this.bubbles.count,arcVisible:this.arcGroup.visible,fpFlash:!!this.fpFlash.visible,fpFlashLife:this.fpFlashLife,
+   casingPts:this.casings.filter(c=>c.on).map(c=>this.projectPoint(c.m.position.x,c.m.position.y,c.m.position.z)),
+   casingVis:this.casings.filter(c=>c.on).map(c=>({v:c.m.visible,o:c.m.material.opacity,s:c.m.scale.x,p:[c.m.position.x,c.m.position.y,c.m.position.z]})),
+   camPos:[this.camera.position.x,this.camera.position.y,this.camera.position.z],
+   casingParent:this.casings.filter(c=>c.on).map(c=>c.m.parent===this.scene),drawCalls:this.draw.info.render.calls});
  }
  quality(k){this.low=k==='low';this.draw.shadowMap.enabled=!this.low;this.dpr=k==='high'?1.65:this.low?.78:1.15;this.size=[0,0];this.lightFloor=-1;}
+ syncFpGuns(){const frontier=(this.actorStyle??DEFAULT_CHARACTER_STYLE)==='frontier';for(const g of this.guns)if(frontier)g.visible=false;for(const g of this.frontierGuns)if(!frontier)g.visible=false;}
  characterStyle(style,report){
   style=resolveCharacterStyle(style);const request=this.styleRequest=(this.styleRequest??0)+1;
   // One style switch updates actors, enemies, all three weapons and throwables together.
-  const applyLook=s=>{this.actorStyle=s;applyWeaponStyle(this.fp,s);for(const o of this.nades.values())applyWeaponStyle(o,s);this.handsKey=null;};
+  const applyLook=s=>{this.actorStyle=s;applyWeaponStyle(this.fp,s);if(s==='frontier')restoreFrontierWeapons(this.fp);for(const o of this.nades.values())applyWeaponStyle(o,s);this.syncFpGuns();this.handsKey=null;};
   const delta=style==='delta',ready=delta?this.deltaAssetsReady:this.assetsReady;
   if((style!=='imported'&&!delta)||ready){applyLook(style);report?.('',style);return;}
   applyLook(DEFAULT_CHARACTER_STYLE);report?.(delta?'正在加载三角洲干员模型，暂用原创科幻。':'正在加载现成模型，暂用原创科幻。',this.actorStyle);
@@ -184,62 +234,123 @@ export class View{
  }
  updateHands(team){
   const style=this.actorStyle??DEFAULT_CHARACTER_STYLE,key=`${style}/${team}`;if(this.handsKey===key)return;this.handsKey=key;
-  for(const [i,g] of this.guns.entries()){
+  const guns=style==='frontier'?this.frontierGuns:this.guns;
+  for(const [i,g] of guns.entries()){
    const previous=this.viewHands?.[i];if(previous){previous.root.removeFromParent();previous.dispose();}
-   for(const h of g.userData.classicHands)h.visible=false;
   }
-  this.viewHands=this.guns.map((g,i)=>{const h=firstPersonHands(style,team,i);g.add(h.root);return h;});
+  for(const g of [...this.guns,...this.frontierGuns])for(const h of g.userData.classicHands)h.visible=false;
+  this.viewHands=guns.map((g,i)=>{const h=firstPersonHands(style,team,i);g.add(h.root);return h;});
  }
- updateLights(floor){if(floor===this.lightFloor)return;this.lightFloor=floor;const relay=this.world.cfg.style==='relay';for(let i=0;i<this.lamps.length;i++)this.lamps[i].visible=!this.low||Math.floor(i/2)===(relay?1:floor);this.spot.visible=!this.low&&!relay;this.hemi.intensity=this.low?2.55:2.04;this.spot.position.set(-5.7,3.72+4*floor,16);this.spot.target.position.set(1,4*floor,5);this.spot.color.setHex(this.world.cfg.colors[3]);}
+ updateLights(floor){if(floor===this.lightFloor)return;this.lightFloor=floor;const relay=this.world.cfg.style==='relay';const topo=this.world.topo??null,levels=topo?.levels??3,floorH=topo?.floorH??4,hx=topo?.hx??24,hz=topo?.hz??26;for(let i=0;i<this.lamps.length;i++)this.lamps[i].visible=Math.floor(i/2)<levels&&(!this.low||Math.floor(i/2)===(relay?1:floor));this.spot.visible=!this.low&&!relay;this.hemi.intensity=this.low?2.55:2.04;this.spot.position.set(-5.7*(hx/24),3.72+floorH*floor,16*(hz/26));this.spot.target.position.set(1*(hx/24),floorH*floor,5*(hz/26));this.spot.color.setHex(this.world.cfg.colors[3]);}
  setWorld(key){
-  this.i=key;if(this.slashArc){this.slashArc.visible=false;this.swing=0;}if(this.map){this.scene.remove(this.map);clearScene(this.map);for(const m of Object.values(this.mats)){m.map?.dispose();m.dispose();}for(const o of this.map.userData.disposable??[])o.dispose();}
+  // disposeFrontierScene 的 releaseBatch() 已释放 frontierMaterials 的全部贴图与材质（relay 档 this.mats 为空），
+  // 故不再重复 m.map?.dispose()/m.dispose()；其余共享几何由 clearScene 的 frontierFxShared 排除表保护。
+  this.i=key;if(this.slashArc){this.slashArc.visible=false;this.swing=0;}if(this.map){disposeFrontierScene(this.map);disposeFrontierProps(this.map);this.scene.remove(this.map);clearScene(this.map);for(const o of this.map.userData.disposable??[])o.dispose();}
   for(const k of ['entities','pickups','haz'])for(const id of this[k].keys())this.remove(k,id);
-  for(const o of this.nades.values()){this.scene.remove(o);o.traverse(c=>c.material?.dispose());}this.nades.clear();
+  for(const o of this.nades.values()){this.scene.remove(o);disposeFrontierProps(o);o.traverse(c=>c.material?.dispose());}this.nades.clear();
   for(const e of this.fx){this.scene.remove(e.a);e.a.geometry?.dispose();e.a.material?.dispose();}this.fx=[];
   for(const p of this.pops){this.scene.remove(p.g);p.mat.dispose();}this.pops=[];
-  this.map=new T.Group();this.map.userData.disposable=[];this.scene.add(this.map);const duel=typeof key==='string',i=duel?2:key;this.world=duel?makeDuelWorld(key):makeWorld(key);const cfg=this.world.cfg,relay=cfg.style==='relay';this.mats=relay?{}:materials(cfg);this.dynamic.clear();
-  this.scene.background=new T.Color(cfg.colors[4]).multiplyScalar(relay?.57:duel?.82:.68);this.scene.fog=new T.FogExp2(cfg.colors[4],relay?.007:duel?.015:.017);this.sun.color.setHex(cfg.colors[3]);this.hemi.color.setHex(relay?0xd5e5f8:duel?0xffe7cb:i===0?0xc5d7ec:0xc7e3ff);
+  // 弹壳池挂在 scene 上（不在 map 里），换关卡时手动释放并清空，避免跨关卡残留。
+  for(const c of this.casings){this.scene.remove(c.m);c.m.geometry.dispose();c.m.material.dispose();}this.casings=[];
+  this.map=new T.Group();this.map.userData.disposable=[];this.scene.add(this.map);const duel=typeof key==='string',i=duel?2:key;this.world=duel?makeDuelWorld(key):makeWorld(key);const cfg=this.world.cfg,relay=cfg.style==='relay';this.mats=relay?{}:frontierMaterials(cfg);this.dynamic.clear();
+  // topo 缺省（第 1 关/duel）回退旧 hall 3 层 24×26、层高 4，所有比例系数为 1，保证逐字段一致。
+  const topo=this.world.topo??null,site=topo?.site??'hall',levels=Math.min(topo?.levels??3,this.lamps.length/2),floorH=topo?.floorH??4,hx=topo?.hx??24,hz=topo?.hz??26;
+  const outdoor=['outdoor','arena','road'].includes(site),large=hx>28||hz>28;
+  const fogDensity=relay?.007:duel?.015:outdoor?(large?.008:.010):large?.013:.017;
+  this.scene.background=new T.Color(cfg.colors[4]).multiplyScalar(relay?.57:duel?.82:.68);this.scene.fog=new T.FogExp2(cfg.colors[4],fogDensity);this.sun.color.setHex(cfg.colors[3]);this.hemi.color.setHex(relay?0xd5e5f8:duel?0xffe7cb:i===0?0xc5d7ec:0xc7e3ff);
   this.relayArt=relay?buildRelayScene(this.map,this.world):null;
   if(!relay){
   const batches=new Map();
+  // 箱体细节：parts 的 (x,y,z) 是盒中心、w/h/d 是外接尺寸（与 geometry(parts) 一致），故细节 Mesh 直接放在 (b.x,b.y,b.z)，无需 y 偏移。
+  // 动态部件把细节挂到其 ms 子节点上，位置取 (0,0,0)，随 partActive / partPosition 一起移动和隐藏。
+  // 先收集候选再统一分配：最多 4 个较大的 steel/sand 掩体挤进原有预算，其余仍给 crate/cart，总数不超过 CRATE_DETAIL_CAP。
+  let detailN=0;const detailCandidates=[];
+  const addDetail=(b,parent)=>{
+   const crate=['crate','cart'].includes(b.kind),cover=['steel','sand'].includes(b.kind);
+   if(!crate&&!cover||b.h<.6||Math.min(b.w,b.d)<.5||b.w*b.h*b.d<.8)return;
+   detailCandidates.push({b,parent,crate});
+  };
   for(const b of this.world.parts){if(b.move||b.active||b.hp||b.kind==='beam'){
-   const ms=new T.Mesh(geometry([{...b,x:0,y:0,z:0}]),this.mats[b.kind]);ms.position.set(b.x,b.y,b.z);ms.castShadow=!['water','lava','beam'].includes(b.kind);ms.receiveShadow=true;this.map.add(ms);this.dynamic.set(b.id,{b,ms});
-  }else{const key=`${b.kind}:${Math.round(b.y/4)}`;if(!batches.has(key))batches.set(key,[]);batches.get(key).push(b);}}
-  const decor=(kind,x,y,z,w,h,d)=>{const key=`${kind}:decor`;if(!batches.has(key))batches.set(key,[]);batches.get(key).push({kind,x,y,z,w,h,d});};
-  for(let j=0;j<16;j++){
-   const x=-46+j*6.1,hh=4+((j*29+i*11)%12);decor(i===0?'crate':'wall',x,4+hh/2,-34-(j%3)*3.4,3+j%4,hh,5+j%3);
-   decor('trim',x,4+hh,-34-(j%3)*3.4,4+j%4,.23,5+j%3);if(j%3===1)decor('light',x,4+hh+.15,-34-(j%3)*3.4,.36,.36,.36);
-   if(j<8)for(const s of [-1,1])decor('pillar',s*(32+j%2*4),4+(j*3%11)/2,-25+j*7,3+j%2,4+j*3%11,3.1);
+   const ms=new T.Mesh(geometry([{...b,x:0,y:0,z:0}]),this.mats[b.kind]);ms.position.set(b.x,b.y,b.z);ms.castShadow=!['water','lava','beam'].includes(b.kind);ms.receiveShadow=true;this.map.add(ms);this.dynamic.set(b.id,{b,ms});addDetail(b,ms);
+  }else{const key=`${b.kind}:${Math.round(b.y/floorH)}`;if(!batches.has(key))batches.set(key,[]);batches.get(key).push(b);addDetail(b,null);}}
+  const covers=detailCandidates.filter(c=>!c.crate&&c.b.y<2).sort((a,b)=>b.b.w*b.b.h*b.b.d-a.b.w*a.b.h*a.b.d).slice(0,4);
+  for(const {b,parent} of [...covers,...detailCandidates.filter(c=>c.crate)]){
+   if(detailN>=CRATE_DETAIL_CAP)break;
+   const d=frontierCrateDetail(b.w,b.h,b.d);
+   if(parent)parent.add(d);else{d.position.set(b.x,b.y,b.z);this.map.add(d);}
+   detailN++;
   }
+  this.map.userData.crateDetails=detailN;
+  const decor=(kind,x,y,z,w,h,d)=>{const key=`${kind}:decor`;if(!batches.has(key))batches.set(key,[]);batches.get(key).push({kind,x,y,z,w,h,d});};
+  for(const p of frontierDecorParts(i,{hx,hz,levels}))decor(p.kind,p.x,p.y,p.z,p.w,p.h,p.d);
   for(const b of batches.values()){const name=b[0].kind,a=new T.Mesh(geometry(b),this.mats[name]);a.castShadow=!['trim','light','mark','belt','step'].includes(name);a.receiveShadow=true;this.map.add(a);}
   }
-  for(let f=0;f<3;f++)for(let side=0;side<2;side++){
+  // 灯位按 hx/hz/floorH 比例缩放并 clamp 在场地内（原场地系数均为 1）；relay 分支保持原样。
+  const lampX=clamp(11*(hx/24),-hx+1,hx-1),lampZ0=clamp(7*(hz/26),-hz+1,hz-1),lampZ1=clamp(-12*(hz/26),-hz+1,hz-1),lampY=2.76*(floorH/4);
+  for(let f=0;f<levels;f++)for(let side=0;side<2;side++){
    const idx=f*2+side,l=this.lamps[idx];l.color.setHex(relay?(side?0xa5cbf1:0xffddb5):side?cfg.colors[3]:i===0?0x74b7db:0x76afff);
-   if(relay)l.position.set(side?9:-9,3.45,(f-1)*13);else l.position.set(side?11:-11,f*4+2.76,side?-12:7);}
-  for(const pad of this.world.pads){const g=new T.Group();g.position.set(pad.x,pad.y+.026,pad.z);const nm=pad.type==='exit'?blue:pad.type==='supply'?green:signal;const ring=new T.Mesh(ringGeo,nm);ring.scale.setScalar(.84);g.add(ring);addBox(g,0,1.23,0,.13,.25,.13,nm);this.map.add(g);}
+   if(relay)l.position.set(side?9:-9,3.45,(f-1)*13);else l.position.set(side?lampX:-lampX,f*floorH+lampY,side?lampZ1:lampZ0);}
+  for(let idx=levels*2;idx<this.lamps.length;idx++)this.lamps[idx].visible=false;
+  for(const pad of this.world.pads){const g=frontierPad(pad.type);g.position.set(pad.x,pad.y+.026,pad.z);this.map.add(g);}
   this.visualY=null;this.smoothed=null;this.recoil=0;this.lightFloor=-1;
  }
- remove(key,id){const table=this[key],o=table.get(id);const g=o.group??o.g;this.scene.remove(g);o.visual?.dispose();for(const m of o.own??o.m??[]){m.dispose();}if(key==='haz'){o.fill.dispose();o.rim.dispose();g.userData.geo?.dispose();g.userData.marker?.material.dispose();}table.delete(id);}
+ remove(key,id){const table=this[key],o=table.get(id);const g=o.group??o.g;this.scene.remove(g);o.visual?.dispose();for(const m of o.own??o.m??[]){m.dispose();}if(key==='haz'){o.fill.dispose();o.rim.dispose();g.userData.geo?.dispose();g.userData.marker?.material.dispose();}disposeFrontierProps(g);if(key==='entities')o.weaponDispose?.();table.delete(id);}
  event(e,me){
   if(e.type==='throw'&&e.from===me)this.throwMix=1;
   if(e.type==='arm'&&e.from===me)this.throwMix=0;
   if(e.type==='disarm'&&e.from===me)this.throwMix=.45;
-  if(e.type==='shot'){const self=e.from===me;if(self){this.recoil=e.w===1?.44:e.w===2?.12:.21;if(e.w===2){this.swing=1;this.swingDir=-this.swingDir;}}const a=this.entities.get(e.from);if(a?.weaponRoot){if(e.w===2){a.swing=1;a.swingDir=self?this.swingDir:-a.swingDir;}else a.kick=Math.max(a.kick,e.w===1?1.35:1);}}
+  if(e.type==='shot'){const self=e.from===me;if(self){this.recoil=e.w===1?.44:e.w===2?.12:.21;if(e.w===2){this.swing=1;this.swingDir=-this.swingDir;}
+    // 仅 frontier 档的自机开火点亮第一人称枪口焰（短寿命，逐帧淡出）；其它风格沿用原行为。
+    if(e.w!==2&&(this.actorStyle??DEFAULT_CHARACTER_STYLE)==='frontier'){this.fpFlashLife=.16;this.fpFlashWid=e.w;}}const a=this.entities.get(e.from);if(a?.weaponRoot){if(e.w===2){a.swing=1;a.swingDir=self?this.swingDir:-a.swingDir;}else a.kick=Math.max(a.kick,e.w===1?1.35:1);}}
+  if(e.type==='shot'&&e.w!==2&&Number.isFinite(e.x))this.ejectCasing(e,me);
   if(e.type==='beam'||e.type==='impact'&&e.short){const beam=e.type==='beam',a=new T.Vector3(e.x,e.y,e.z),b=beam?new T.Vector3(e.ex,e.ey,e.ez):new T.Vector3(e.x-e.dx*.55,e.y-e.dy*.55,e.z-e.dz*.55);
-   const g=new T.BufferGeometry().setFromPoints([a,b]),line=new T.Line(g,new T.LineBasicMaterial({color:beam?0xf4a4ff:TEAMS[e.team].color,transparent:true,opacity:.9,depthWrite:false})),life=beam?.34:.105;line.frustumCulled=false;this.scene.add(line);this.fx.push({a:line,life,total:life});}
+   const g=new T.BufferGeometry().setFromPoints([a,b]),lineMat=frontierTrailMaterial(beam?0xf4a4ff:TEAMS[e.team].color);lineMat.opacity=.9;
+   const line=new T.Line(g,lineMat),life=beam?.34:.105;line.frustumCulled=false;this.scene.add(line);this.fx.push({a:line,life,total:life});}
   if((!this.low||this.fx.length<8)&&['death','break','hit','impact'].includes(e.type)&&Number.isFinite(e.x)){
-   const n=this.low?3:e.type==='hit'||e.type==='impact'?5:13;const g=new T.BufferGeometry();const p=[],v=[];for(let i=0;i<n;i++){p.push(e.x,e.y,e.z);v.push((Math.random()-.5)*6,Math.random()*5+.5,(Math.random()-.5)*6);}g.setAttribute('position',new T.Float32BufferAttribute(p,3));const m=new T.PointsMaterial({color:e.weak?0xffe0a0:e.type==='death'?0xff8b55:0xa8e3ef,size:.11,transparent:true,opacity:1,depthWrite:false});const a=new T.Points(g,m);a.frustumCulled=false;this.scene.add(a);this.fx.push({a,life:.51,total:.51,v});}
+   const n=this.low?3:e.type==='hit'||e.type==='impact'?5:13,g=frontierSparkGeometry(n),v=[];
+   g.translate(e.x,e.y,e.z);
+   for(let i=0;i<n;i++)v.push((Math.random()-.5)*6,Math.random()*5+.5,(Math.random()-.5)*6);
+   const m=frontierSparkMaterial(e.weak?0xffe0a0:e.type==='death'?0xff8b55:0xa8e3ef,.11);
+   const a=new T.Points(g,m);a.frustumCulled=false;this.scene.add(a);this.fx.push({a,life:.51,total:.51,v});}
   if(e.type==='pop'&&Number.isFinite(e.x))this.bubbleBurst(e);
   if(e.type==='boom'&&Number.isFinite(e.x)){
    const kind=e.kind,rad=e.rad??5,col=kind==='fire'?0xff7a35:kind==='flash'?0xfff6d6:0xffb35c;
-   const geo=new T.SphereGeometry(1,12,8),mat=new T.MeshBasicMaterial({color:col,transparent:true,opacity:kind==='flash'?.85:.6,depthWrite:false,blending:kind==='flash'?T.AdditiveBlending:T.NormalBlending});
-   const m=new T.Mesh(geo,mat);m.position.set(e.x,e.y,e.z);m.scale.setScalar(.3);this.scene.add(m);
+   const m=frontierImpactFx(kind);m.position.set(e.x,e.y,e.z);this.scene.add(m);
    const life=kind==='flash'?.34:.42;this.fx.push({a:m,life,total:life,grow:u=>rad*(kind==='flash'?.22+.5*u:.12+.52*u)});
-   if(!this.low&&this.fx.length<10){const n=kind==='flash'?10:14,g=new T.BufferGeometry(),p=[],v=[];for(let i=0;i<n;i++){p.push(e.x,e.y,e.z);const a=Math.random()*Math.PI*2,sp=3+Math.random()*5;v.push(Math.cos(a)*sp,2+Math.random()*5,Math.sin(a)*sp);}g.setAttribute('position',new T.Float32BufferAttribute(p,3));const pm=new T.PointsMaterial({color:col,size:.16,transparent:true,opacity:1,depthWrite:false,blending:kind==='flash'?T.AdditiveBlending:T.NormalBlending});const pts=new T.Points(g,pm);pts.frustumCulled=false;this.scene.add(pts);this.fx.push({a:pts,life:.65,total:.65,v});}
+   if(!this.low&&this.fx.length<10){const n=kind==='flash'?10:14,g=frontierSparkGeometry(n),v=[];
+    g.translate(e.x,e.y,e.z);
+    for(let i=0;i<n;i++){const ang=Math.random()*Math.PI*2,sp=3+Math.random()*5;v.push(Math.cos(ang)*sp,2+Math.random()*5,Math.sin(ang)*sp);}
+    const pm=frontierSparkMaterial(col,.16);pm.blending=kind==='flash'?T.AdditiveBlending:T.NormalBlending;
+    const pts=new T.Points(g,pm);pts.frustumCulled=false;this.scene.add(pts);this.fx.push({a:pts,life:.65,total:.65,v});}
   }
  }
+ // 弹壳池：只在开火事件时懒创建 frontierCasing()（独立几何+材质），之后循环复用，不进 fx 的 dispose 循环。
+// 自机弹壳原本生成在眼位前方 .3m / 下方 .16m，落在近平面上被放大成横穿画面的大金块；
+// 现改为相机右下方约 1m 外、缩小实例并提前淡出，仍保留少量小弹壳抛出。
+ ejectCasing(e,me){
+  const cap=this.low?12:CASING_CAP;
+  let c=this.casings.find(o=>!o.on);
+  if(!c&&this.casings.length<cap){
+   const m=frontierCasing();m.visible=false;m.material.transparent=true;m.material.depthWrite=false;
+   // 缩小后近镜弹壳在暗地面里过于灰暗，仅提亮池实例自身材质，保持小尺寸与金色识别度。
+   m.material.emissive.setHex(0xffffff);m.material.emissiveIntensity=3;m.material.metalness=0;m.material.needsUpdate=true;
+   this.scene.add(m);c={m,on:false,v:new T.Vector3(),spin:new T.Vector3(),life:0,total:1};this.casings.push(c);
+  }
+  if(!c)return;
+  const self=e.from===me,yaw=self?(this.lookYaw??0):(this.entities.get(e.from)?.group.rotation.y??0);
+  const f=aim(yaw,0),rx=Math.cos(yaw),rz=-Math.sin(yaw),j=Math.random;
+  if(self)c.m.position.set(e.x+f.x*.95+rx*.42,e.y-.50,e.z+f.z*.95+rz*.42);
+  else c.m.position.set(e.x+f.x*.30+rx*.16,e.y-.16,e.z+f.z*.30+rz*.16);
+  c.m.rotation.set(j()*6,j()*6,j()*6);
+  c.scale=self?2:.6;c.baseOpacity=self?.9:1;
+  c.m.scale.setScalar(c.scale);c.m.material.opacity=c.baseOpacity;c.m.visible=true;
+  const side=self?1.0+j()*.6:1.4+j()*.8,up=self?.5+j()*.4:2.0+j()*.9,out=.25+j()*.35;
+  c.v.set(rx*side+f.x*out,up,rz*side+f.z*out);
+  c.spin.set((j()-.5)*18,(j()-.5)*22,(j()-.5)*18);
+  c.total=c.life=self?.42+j()*.16:.7+j()*.2;c.on=true;
+ }
  bubbleBurst(e){
-  const count=this.low?5:8,rad=e.rad??BUBBLE.radius,mat=new T.MeshBasicMaterial({color:0xdff7ff,transparent:true,opacity:.92,depthWrite:false}),g=new T.Group();g.position.set(e.x,e.y,e.z);
+  const count=this.low?5:8,rad=e.rad??BUBBLE.radius,mat=frontierBubbleMaterial();mat.opacity=.92;const g=new T.Group();g.position.set(e.x,e.y,e.z);
   const parts=[];
   for(let i=0;i<count;i++){const m=new T.Mesh(this.bubbleGeo,mat),a=(i/count)*Math.PI*2+Math.random()*.6,sp=rad*(1.5+Math.random()*1.5),size=rad*(.16+Math.random()*.15);
    m.position.set(Math.cos(a)*rad*.35,(Math.random()-.5)*rad*.7,Math.sin(a)*rad*.35);m.scale.setScalar(size);g.add(m);
@@ -255,10 +366,10 @@ export class View{
   this.relayArt?.tick(vis,this.low);
   const m=state?.m??{on:false,railX:Math.sin(t*.6)*10,carts:{}},dead=state?.destroyed??{};
   for(const {b,ms} of this.dynamic.values()){ms.visible=partActive(b,m,dead);const p=partPosition(b,m);ms.position.x=p.x;ms.position.z=p.z;if(b.kind==='beam'){const active=b.x===(m.on?9:-9);ms.visible=active;ms.material.opacity=.22+.26*Math.max(0,Math.sin(vis*2.1));}}
-  const floor=me?clamp(Math.floor((me.y+.75)/4),0,2):2;this.updateLights(floor);
+  const topo=this.world.topo??null,floorH=topo?.floorH??4,maxFloor=(topo?.levels??3)-1;const floor=me?clamp(Math.floor((me.y+.75)/floorH),0,maxFloor):maxFloor;this.updateLights(floor);
   if(!me){this.fp.visible=false;this.aimRay=null;this.camera.fov=49;this.camera.updateProjectionMatrix();this.camera.position.set(29+Math.sin(t*.18)*7,17+Math.sin(t*.31)*2,31+Math.cos(t*.18)*6);this.camera.lookAt(-5,3,-6);}
   else{
-   const p=meta.pred??me,dead=me.down||me.dead;smooth(this,p,dt);const dir=aim(look.yaw,look.pitch);
+   const p=meta.pred??me,dead=me.down||me.dead;smooth(this,p,dt);const dir=aim(look.yaw,look.pitch);this.lookYaw=look.yaw;
    const bob=(!dead&&meta.moving)?Math.sin(t*(p.stance==='stand'?12:9))*.037:0;
    const height=dead?.47:STANCES[p.stance]-.12, targetY=this.smoothed.y+height+bob;
    this.visualY??=targetY;this.visualY=T.MathUtils.lerp(this.visualY,targetY,1-Math.exp(-dt*15));
@@ -289,7 +400,13 @@ export class View{
    const arc=this.slashArc,au=clamp((motion.swingPhase-.17)/.48,0,1);arc.visible=first&&!dead&&wid===2&&au>0&&au<1;
    if(arc.visible){arc.material.opacity=Math.sin(au*Math.PI)*.9;arc.rotation.z=this.swingDir*(1.35-2.9*au);arc.scale.setScalar(.82+.38*Math.sin(au*Math.PI));}
    if(this.fp.visible){this.updateHands(me.team??'blue');this.viewHands[wid].update(motion,this.fp);}
-   for(let j=0;j<this.guns.length;j++)this.guns[j].visible=j===wid&&!heldVisible;
+   const frontier=this.actorStyle==='frontier';
+   for(let j=0;j<this.guns.length;j++)this.guns[j].visible=j===wid&&!heldVisible&&!frontier;
+   for(let j=0;j<this.frontierGuns.length;j++)this.frontierGuns[j].visible=j===wid&&!heldVisible&&frontier;
+   const fl=this.fpFlash;this.fpFlashLife=Math.max(0,this.fpFlashLife-motionDt);
+   fl.visible=frontier&&this.fp.visible&&!heldVisible&&this.fpFlashWid!==2&&this.fpFlashLife>0;
+   if(fl.visible){const k=clamp(this.fpFlashLife/.16,0,1);fl.position.fromArray(FP_MUZZLES[this.fpFlashWid===1?1:0]);
+    fl.scale.setScalar((this.fpFlashWid===1?1.35:1)*(.105+.065*k));fl.rotation.z=t*9+this.fpFlashWid;fl.material.opacity=.9*Math.sqrt(k);}
   }
   const all=[...(state?.mob??[]),...(state?.players??[]).map(p=>({...p,ally:true,kind:'ally',face:p.yaw}))];
   const style=this.actorStyle??DEFAULT_CHARACTER_STYLE,stage=this.world.duel?0:this.i;
@@ -329,29 +446,26 @@ export class View{
    a.air=Math.max(0,(a.air??0)-motionDt);a.prevY=y;a.ads=damp(a.ads??0,Number(!!self&&!!meta.ads),motionDt,14);
    const motion=a.visual.pose({dt:motionDt,t:vis,phase:a.phase,gait:a.gait,strength,run,moveX,moveZ,wind,shoot,stagger,hop,airborne:a.air>0,low,slide,crouch,crawl,ward:e.ward>vis,pitch,wid:a.wid,kick:e.ally?a.kick:shoot,swing:a.swing,dir:a.swingDir,swap:a.swap,ads:a.ads,reload:a.reloadMix,rp:a.reloadP},a.weaponRoot);
    if(a.arc){const au=clamp((motion.swingPhase-.17)/.48,0,1);a.arc.visible=au>0&&au<1;if(a.arc.visible){a.arc.material.opacity=Math.sin(au*Math.PI)*.88;a.arc.rotation.y=a.swingDir*(1.15-2.3*au);a.arc.scale.setScalar(.86+.28*Math.sin(au*Math.PI));}}
-   if(a.flash){const k=a.kick,wid=a.wid;a.flash.visible=k>.45&&wid!==2;if(a.flash.visible){a.flash.position.fromArray(a.muzzles[wid]);a.flash.material.opacity=clamp((k-.33)/.8,0,1)*.92;a.flash.scale.setScalar((wid===1?1.55:1)*(.7+k*.5));a.flash.rotation.z=t*.9+wid;}}
+   if(a.flash){const k=a.kick,wid=a.wid;a.flash.visible=k>.45&&wid!==2;if(a.flash.visible){a.flash.position.fromArray(a.muzzles[wid]);a.flash.material.opacity=clamp((k-.33)/.8,0,1)*.92;
+    // frontierMuzzleFlash() 根节点基准缩放 .11，乘回后与其它风格原有八面体焰的观感量级一致。
+    const s=(wid===1?1.55:1)*(.7+k*.5);a.flash.scale.setScalar(a.flash.userData.frontierFlash?s*.11:s);a.flash.rotation.z=t*.9+wid;}}
    a.kick=damp(a.kick,0,motionDt,19);a.swing=Math.max(0,a.swing-motionDt*2.88);a.swap=Math.max(0,(a.swap??0)-motionDt*4.4);
    if(a.marker){a.marker.position.y=low?.82:slide?1.18:crouch?1.53:2.12;a.marker.rotation.set(0,Math.atan2(this.camera.position.x-x,this.camera.position.z-z)-a.group.rotation.y,0);}
    a.indicator.material.opacity=e.cast>vis?.82:e.ward>vis?.55:e.ally?.49:e.elite?.24:0;a.core.emissiveIntensity=e.hit>vis?2.5:e.ward>vis?1.65:.87;
   }for(const id of this.entities.keys())if(!live.has(id))this.remove('entities',id);
-  const active=new Set();for(const u of state?.drops??[]){if(u.owner&&u.owner!==me?.id)continue;active.add(u.id);let o=this.pickups.get(u.id);if(!o){o=pickup(u.kind);this.pickups.set(u.id,o);this.scene.add(o.g);}o.g.position.set(u.x,u.y+.30+Math.sin(t*3+u.x)*.08,u.z);o.g.rotation.y=t*1.11;}
+  const active=new Set();for(const u of state?.drops??[]){if(u.owner&&u.owner!==me?.id)continue;active.add(u.id);let o=this.pickups.get(u.id);if(!o){o=frontierPickup(u.kind);this.pickups.set(u.id,o);this.scene.add(o.g);}o.g.position.set(u.x,u.y+.30+Math.sin(t*3+u.x)*.08,u.z);o.g.rotation.y=t*1.11;}
   for(const id of this.pickups.keys())if(!active.has(id))this.remove('pickups',id);
   const nadeSeen=new Set();
   for(const n of state?.nades??[]){
    nadeSeen.add(n.id);let o=this.nades.get(n.id);
    if(!o){
-    const col=n.kind==='fire'?0xff8a3c:n.kind==='flash'?0xf4f6ff:0x7f9a6a,g=new T.Group(),ws=weaponStyle(this.actorStyle??DEFAULT_CHARACTER_STYLE);
-    const shell=(x,y,z,w,h,d)=>{const a=new T.Mesh(ws.geometry,neon(col,.55));a.position.set(x,y,z);a.scale.set(w,h,d);a.userData.wpnRole='edge';a.userData.wpnOwn=true;a.userData.wpnKind=true;g.add(a);return a;};
-    const own=(role,x,y,z,w,h,d)=>{const a=addPart(g,x,y,z,w,h,d,role,ws.style);a.material=a.material.clone();a.userData.wpnOwn=true;return a;};
-    if(n.kind==='frag'){shell(0,0,0,.26,.24,.28);own('accent',0,.15,0,.09,.3,.09);}
-    else if(n.kind==='fire'){shell(0,0,0,.18,.34,.18);own('grip',0,.21,0,.11,.11,.11);}
-    else shell(0,0,0,.21,.3,.21);
-    o=g;this.nades.set(n.id,o);this.scene.add(o);
+    o=frontierNadeWorld(n.kind);applyWeaponStyle(o,this.actorStyle??DEFAULT_CHARACTER_STYLE);
+    this.nades.set(n.id,o);this.scene.add(o);
    }
    o.position.set(n.x,n.y,n.z);o.rotation.x=t*5+n.x;o.rotation.y=t*4;
   }
-  for(const [id,o] of this.nades)if(!nadeSeen.has(id)){this.scene.remove(o);o.traverse(c=>c.material?.dispose());this.nades.delete(id);}
-  active.clear();for(const u of state?.haz??[]){active.add(u.id);let o=this.haz.get(u.id);if(!o){o=danger(u);this.haz.set(u.id,o);this.scene.add(o.g);}o.g.position.set(u.x,u.y+.055,u.z);o.fill.opacity=(vis<u.start?.10+Math.sin(t*15)*.04:.34)+(u.kind==='fire'?Math.sin(t*14+u.x*2)*.10:0);o.rim.opacity=vis<u.start?.48:.92;if(o.g.userData.marker)o.g.userData.marker.rotation.y=t*1.6;}
+  for(const [id,o] of this.nades)if(!nadeSeen.has(id)){this.scene.remove(o);disposeFrontierProps(o);o.traverse(c=>c.material?.dispose());this.nades.delete(id);}
+  active.clear();for(const u of state?.haz??[]){active.add(u.id);let o=this.haz.get(u.id);if(!o){o=frontierDanger(u);this.haz.set(u.id,o);this.scene.add(o.g);}o.g.position.set(u.x,u.y+.055,u.z);o.fill.opacity=(vis<u.start?.10+Math.sin(t*15)*.04:.34)+(u.kind==='fire'?Math.sin(t*14+u.x*2)*.10:0);o.rim.opacity=vis<u.start?.48:.92;if(o.g.userData.marker)o.g.userData.marker.rotation.y=t*1.6;}
   for(const id of this.haz.keys())if(!active.has(id))this.remove('haz',id);
   for(const o of this.bulletTrails.values())o.n=0;
   let bubbleN=0;
@@ -376,6 +490,12 @@ export class View{
    for(const q of p.parts){q.m.position.x+=q.vx*dt;q.m.position.y+=q.vy*dt;q.m.position.z+=q.vz*dt;q.vy-=dt*1.9;q.m.scale.setScalar(q.size*grow);}}
   for(let i=this.fx.length-1;i>=0;i--){const f=this.fx[i];f.life-=dt;if(f.life<=0){this.fx.splice(i,1);this.scene.remove(f.a);f.a.geometry.dispose();f.a.material.dispose();continue;}
    f.a.material.opacity=clamp(f.life/f.total,0,1);if(f.grow)f.a.scale.setScalar(f.grow(1-Math.max(0,f.life)/f.total));if(f.v){const arr=f.a.geometry.attributes.position;for(let k=0;k<arr.array.length;k++){arr.array[k]+=f.v[k]*dt;if(k%3===1)f.v[k]-=dt*9;}arr.needsUpdate=true;}}
+  for(const c of this.casings){if(!c.on)continue;c.life-=dt;
+   if(c.life<=0){c.on=false;c.m.visible=false;continue;}
+   c.v.y-=9.4*dt;c.m.position.addScaledVector(c.v,dt);
+   c.m.rotation.x+=c.spin.x*dt;c.m.rotation.y+=c.spin.y*dt;c.m.rotation.z+=c.spin.z*dt;
+   const u=1-c.life/c.total;c.m.material.opacity=(c.baseOpacity??1)*(u<.42?1:clamp((1-u)/.58,0,1));c.m.scale.setScalar((c.scale??1)*(1-Math.max(0,u-.7)*.5));
+  }
   this.drawArc(meta.arc??null,t,state?.paused?0:dt);
   this.draw.render(this.scene,this.camera);
  }
@@ -390,17 +510,18 @@ export class View{
    const p=arc.points[i],q=arc.points[i-1];dist+=Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z);
    if(dist<1.5)continue;
    if(ln<256){arr[ln*3]=p.x;arr[ln*3+1]=p.y;arr[ln*3+2]=p.z;ln++;}
-   if(dist>=nextDot&&idx<120){nextDot=dist+.62;const sc=(p.seg>0?.66:1)*Math.max(.028,.046-idx*.00025);M.makeScale(sc,sc,sc).setPosition(p.x,p.y,p.z);this.arcDots.setMatrixAt(idx++,M);}
+   if(dist>=nextDot&&idx<120){nextDot=dist+.72;const sc=(p.seg>0?.66:1)*Math.max(.022,.034-idx*.00022);M.makeScale(sc,sc,sc).setPosition(p.x,p.y,p.z);this.arcDots.setMatrixAt(idx++,M);}
   }
   this.arcLine.geometry.setDrawRange(0,ln);this.arcLine.geometry.attributes.position.needsUpdate=true;this.arcDots.count=idx;this.arcDots.instanceMatrix.needsUpdate=true;
   const gy=Number.isFinite(arc.groundY)&&arc.groundY>-4?arc.groundY:arc.explode.y,R=Math.max(.6,arc.radius||3);
   this.arcGround.position.set(arc.explode.x,gy+.05,arc.explode.z);
-  this.arcDisc.scale.setScalar(R);this.arcRing.scale.setScalar(R);
-  const ringOp=Math.max(.3,Math.min(.74,6/(R+2)));this.arcRing.material.opacity=ringOp;this.arcDisc.material.opacity=.045*Math.min(1,6/(R+2));
+  this.arcDisc.scale.setScalar(R*.92);this.arcRing.scale.setScalar(R);
+  const ringOp=Math.max(.16,Math.min(.32,3/(R+2)));this.arcRing.material.opacity=ringOp;this.arcDisc.material.opacity=.012*Math.min(1,6/(R+2));
   this.arcDisc.material.color.setHex(col);this.arcRing.material.color.setHex(col);this.arcPulse.material.color.setHex(col);
-  const ph=(t*1.15)%1;this.arcPulse.scale.setScalar(R*(.22+.78*ph));this.arcPulse.material.opacity=.5*ringOp*(1-ph);
+  for(let k=0;k<this.arcGrid.length;k++){const q=this.arcGrid[k];q.scale.setScalar(R*(k? .67:.34));q.material.color.setHex(col);q.material.opacity=.45*ringOp*(.7+(k?-.3:.3)*Math.sin(t*3));}
+  const ph=(t*1.15)%1;this.arcPulse.scale.setScalar(R*(.22+.78*ph));this.arcPulse.material.opacity=.3*ringOp*(1-ph);
   const air=arc.explode.y-gy>.45;this.arcAir.visible=air;
-  if(air){this.arcAir.position.set(arc.explode.x,arc.explode.y,arc.explode.z);this.arcAir.scale.setScalar(.55+.12*Math.sin(t*6));this.arcAir.material.color.setHex(col);this.arcAir.material.opacity=ringOp;}
+  if(air){this.arcAir.position.set(arc.explode.x,arc.explode.y,arc.explode.z);this.arcAir.scale.setScalar(.55+.12*Math.sin(t*6));this.arcAir.material.color.setHex(col);this.arcAir.material.opacity=.55*ringOp;}
  }
  projectPoint(x,y,z){
   const cam=this.camera,v=new T.Vector3(x,y,z),f=new T.Vector3();cam.getWorldDirection(f);
@@ -408,5 +529,7 @@ export class View{
   v.project(cam);
   return {x:(v.x*.5+.5)*innerWidth,y:(-v.y*.5+.5)*innerHeight,front:front>0};
  }
+ // 只在 View 整体销毁 / 热重载时调用；setWorld 与 fx/pops/casings 释放循环不得触碰共享缓存。
+ dispose(){disposeFrontierWeapons();disposeFrontierFx();}
 }
 function smooth(v,p,dt){if(!v.smoothed)v.smoothed=new T.Vector3(p.x,p.y,p.z);_p.set(p.x,p.y,p.z);if(v.smoothed.distanceToSquared(_p)>15)v.smoothed.copy(_p);else v.smoothed.lerp(_p,1-Math.exp(-dt*27));}

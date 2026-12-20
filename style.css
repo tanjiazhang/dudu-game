@@ -195,7 +195,10 @@ body.touch.layShort #characterStyleHint{font-size:11px}
 .roomEmpty{margin:3px 0;font-size:12px}
 
 body.touch.layNarrow .operation{display:none}body.touch:not(.layNarrow) .operation{display:block;right:calc(7*var(--lw1));bottom:calc(13*var(--lh1));width:clamp(210px,calc(24*var(--lw1)),340px);min-width:0;padding:14px 17px}
-.build{position:fixed;left:8px;bottom:4px;z-index:40;font:10px/1.2 var(--mono);color:#d7ebe5;opacity:.72;letter-spacing:.04em;pointer-events:none;text-shadow:0 1px 2px #000}.fps{position:absolute;left:8px;top:5px;z-index:6;font:700 11px/1.1 var(--mono);color:#9df6c9;pointer-events:none;text-shadow:0 1px 2px #000}.fps.low{color:#ffb27a}
+.build{position:fixed;left:8px;bottom:4px;z-index:40;font:10px/1.2 var(--mono);color:#d7ebe5;opacity:.72;letter-spacing:.04em;pointer-events:none;text-shadow:0 1px 2px #000}.fps{position:absolute;left:8px;top:5px;z-index:6;font:700 11px/1.1 var(--mono);color:#9df6c9;pointer-events:auto;cursor:default;text-shadow:0 1px 2px #000}.fps::after{content:'';position:absolute;inset:-12px -18px}.fps.low{color:#ffb27a}
+.gmRow{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:var(--cyan);margin:10px 0 4px}
+.gmRow select{flex:1;min-width:0;padding:6px 8px;font-size:12px;color:var(--ink)}
+#gmInfo{min-height:16px;font-size:11px;margin-top:8px}
 /* 强制横屏时 body 整体旋转 90°，版本号与帧率跟着旋转会竖排贴边。反向旋转并重新定位，保持与横屏/桌面一致的可读布局 */
 body.forceLandscape .build{left:calc(100% - 20px)!important;top:calc(100% - 12px)!important;bottom:auto!important;right:auto!important;position:absolute!important;transform-origin:0 0;transform:rotate(-90deg);white-space:nowrap}
 body.forceLandscape .fps{left:8px!important;top:calc(100% - 10px)!important;bottom:auto!important;right:auto!important;position:absolute!important;transform-origin:0 0;transform:rotate(-90deg);white-space:nowrap;margin-top:-16px}
@@ -229,3 +232,6 @@ body.touch .throwInfo span{font-size:9px}
 body.touch .throwInfo small{font-size:9px}
 [data-touch=cancel]{bottom:calc(var(--eb) + var(--fd) + 48px*var(--ts,1));left:calc(10px*var(--ts,1) + var(--sl) + 3*(var(--sd) + var(--gap)));border-color:rgba(255,150,130,.5);color:#ffd0c6}
 .tbtn[data-touch=cancel].on{opacity:1;border-color:var(--amber);color:var(--amber);background:rgba(255,201,146,.18)}
+/* 三十关章节列表：容器限高并独立滚动，避免 30 行溢出大厅布局；触屏响应式规则不改这两条滚动属性 */
+.operation{max-height:calc(72*var(--lh1));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#chapters{max-height:min(46vh,360px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:4px}
