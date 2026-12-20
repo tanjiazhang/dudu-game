@@ -203,7 +203,7 @@ body.forceLandscape .fps{left:8px!important;top:calc(100% - 10px)!important;bott
 #throwAim{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border:1.5px solid rgba(255,201,146,.85);border-radius:50%;z-index:2;box-shadow:0 0 0 1px rgba(8,16,20,.45),inset 0 0 0 1px rgba(8,16,20,.35);filter:drop-shadow(0 1px 3px #000)}
 #throwAim::before{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:var(--amber)}
 #throwAim i{position:absolute;left:50%;top:-8px;width:1.5px;height:8px;margin-left:-.75px;background:rgba(255,201,146,.9);box-shadow:0 54px 0 rgba(255,201,146,.9)}
-.throwHud{position:absolute;left:50%;top:calc(50% + 42px);transform:translateX(-50%);display:flex;align-items:center;gap:11px;padding:8px 13px 8px 9px;border:1px solid rgba(255,201,146,.4);background:rgba(12,24,29,.88);border-radius:6px;box-shadow:0 6px 20px rgba(4,12,16,.45);z-index:3;white-space:nowrap}
+.throwHud{position:absolute;left:50%;top:104px;transform:translateX(-50%);display:flex;align-items:center;gap:11px;padding:8px 13px 8px 9px;border:1px solid rgba(255,201,146,.4);background:rgba(12,24,29,.88);border-radius:6px;box-shadow:0 6px 20px rgba(4,12,16,.45);z-index:3;white-space:nowrap}
 .throwHud[data-kind=fire]{border-color:rgba(255,138,60,.6)}
 .throwHud[data-kind=flash]{border-color:rgba(207,233,255,.6)}
 .throwDial{--p:100;position:relative;width:48px;height:48px;border-radius:50%;background:conic-gradient(var(--amber) calc(var(--p)*1%),rgba(255,255,255,.13) 0);display:grid;place-items:center;flex:none}
@@ -220,7 +220,7 @@ body.forceLandscape .fps{left:8px!important;top:calc(100% - 10px)!important;bott
 .throwInfo span{font-size:11px;color:#e6efea}
 .throwInfo #throwTag{color:var(--dim);font-size:10px}
 .throwInfo small{font-size:10px;color:#ffd2a6}
-body.touch .throwHud{top:calc(50% + 34px);padding:5px 9px 5px 7px;gap:8px}
+body.touch .throwHud{top:102px;padding:5px 9px 5px 7px;gap:8px}
 body.touch .throwDial{width:38px;height:38px}
 body.touch .throwDial b{font-size:12px}
 body.touch .throwDial small{margin-top:13px;margin-left:13px;font-size:7px}

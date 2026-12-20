@@ -385,22 +385,22 @@ export class View{
   const col=arc.kind==='fire'?0xff7a35:arc.kind==='flash'?0xcfe9ff:0xffb066;
   this.arcDots.material.color.setHex(col);this.arcLineMat.color.setHex(col);
   const arr=this.arcLine.geometry.attributes.position.array,M=this.arcMatrix??(this.arcMatrix=new T.Matrix4());
-  let idx=0,ln=0,acc=1e9,lastSeg=0;
+  let idx=0,ln=0,dist=0,nextDot=2.0;
   for(let i=1;i<arc.points.length;i++){
-   const p=arc.points[i],q=arc.points[i-1];
+   const p=arc.points[i],q=arc.points[i-1];dist+=Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z);
+   if(dist<1.5)continue;
    if(ln<256){arr[ln*3]=p.x;arr[ln*3+1]=p.y;arr[ln*3+2]=p.z;ln++;}
-   acc+=Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z);
-   if(acc>=.62&&idx<120){acc=0;const sc=(p.seg>0?.6:1)*Math.max(.03,.052-idx*.00018);M.makeScale(sc,sc,sc).setPosition(p.x,p.y,p.z);this.arcDots.setMatrixAt(idx++,M);}
-   lastSeg=p.seg;
+   if(dist>=nextDot&&idx<120){nextDot=dist+.62;const sc=(p.seg>0?.66:1)*Math.max(.028,.046-idx*.00025);M.makeScale(sc,sc,sc).setPosition(p.x,p.y,p.z);this.arcDots.setMatrixAt(idx++,M);}
   }
   this.arcLine.geometry.setDrawRange(0,ln);this.arcLine.geometry.attributes.position.needsUpdate=true;this.arcDots.count=idx;this.arcDots.instanceMatrix.needsUpdate=true;
   const gy=Number.isFinite(arc.groundY)&&arc.groundY>-4?arc.groundY:arc.explode.y,R=Math.max(.6,arc.radius||3);
   this.arcGround.position.set(arc.explode.x,gy+.05,arc.explode.z);
   this.arcDisc.scale.setScalar(R);this.arcRing.scale.setScalar(R);
+  const ringOp=Math.max(.3,Math.min(.74,6/(R+2)));this.arcRing.material.opacity=ringOp;this.arcDisc.material.opacity=.045*Math.min(1,6/(R+2));
   this.arcDisc.material.color.setHex(col);this.arcRing.material.color.setHex(col);this.arcPulse.material.color.setHex(col);
-  const ph=(t*1.15)%1;this.arcPulse.scale.setScalar(R*(.22+.78*ph));this.arcPulse.material.opacity=.52*(1-ph);
+  const ph=(t*1.15)%1;this.arcPulse.scale.setScalar(R*(.22+.78*ph));this.arcPulse.material.opacity=.5*ringOp*(1-ph);
   const air=arc.explode.y-gy>.45;this.arcAir.visible=air;
-  if(air){this.arcAir.position.set(arc.explode.x,arc.explode.y,arc.explode.z);this.arcAir.scale.setScalar(.55+.12*Math.sin(t*6));this.arcAir.material.color.setHex(col);}
+  if(air){this.arcAir.position.set(arc.explode.x,arc.explode.y,arc.explode.z);this.arcAir.scale.setScalar(.55+.12*Math.sin(t*6));this.arcAir.material.color.setHex(col);this.arcAir.material.opacity=ringOp;}
  }
  projectPoint(x,y,z){
   const cam=this.camera,v=new T.Vector3(x,y,z),f=new T.Vector3();cam.getWorldDirection(f);
