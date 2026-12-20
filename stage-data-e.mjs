@@ -1,0 +1,144 @@
+// 战役第 41-50 关元数据，纯数据模块，不依赖任何模块与 DOM。
+// 从边境星尘编组一路推进到终星核心，冷暖配色交替，机关与精英技能围绕多样地形组合。
+export const STAGES_E=[
+ {
+  name:'星尘编组港',sub:'边境轨道货运 / 编组轨与悬吊货台',
+  goal:'扳动编组闸让滑轨错位成掩体，沿悬吊货台逐段推进并启动星尘调度台。',
+  colors:[0x3f4a58,0x4c6b80,0x6fc8d8,0xdaf2ff,0x14283a],
+  floors:['轨下检修沟','编组月台','悬吊货台'],console:'星尘调度台',style:'sci-fi',
+  elites:[
+   ['轨吊调度','crane','标记落点后砸下移动货舱'],
+   ['星线狙手','pierce','沿编组长视线穿透薄掩体'],
+   ['网封轨卫','web','在轨口织网封路，火力可清除'],
+   ['零序钳手','latch','使正在操作面板的人短时停手'],
+   ['叶轮闸监','fan','叶轮正面防护强，绕到背面']
+  ],
+  template:'rail-yard',variant:0,zone:'outdoor',mat:'concrete',mechanic:'rail',final:false
+ },
+ {
+  name:'赤藓生域穹',sub:'生物穹顶 / 潮汐水槽与藤架平台',
+  goal:'切开幕帘光束改道水槽，借藤架高低差绕开水域伏击，最后接管生域中枢。',
+  colors:[0x5a4436,0x8a5a33,0xe0a046,0xffe0a0,0x34221c],
+  floors:['潮汐根槽','藤架回廊','穹顶中枢台'],console:'生域中枢台',style:'outdoor',
+  elites:[
+   ['洄槽电鳗','eel','积水中突进，排空槽水可限速'],
+   ['孢焰喷手','flame','持续热浪逼人离开根槽'],
+   ['藤钩兵','hook','牵引钩可被实心藤架挡住'],
+   ['共枝技师','link','为同层精英挂护甲，可打断链接'],
+   ['孢笛召唤者','summon','吹哨召援，受击可打断']
+  ],
+  template:'jungle-lab',variant:1,zone:'outdoor',mat:'water',mechanic:'water',final:false
+ },
+ {
+  name:'晶脊矿脉',sub:'冰晶深矿 / 竖井与折光晶廊',
+  goal:'校准晶脊光束切断矿道长视线，沿竖井逐层清掉伏雷后再启动矿脉共振台。',
+  colors:[0x39465a,0x50688f,0x8fb6f2,0xe4f2ff,0x111f38],
+  floors:['晶屑底井','折光晶廊','共振观测台'],console:'矿脉共振台',style:'sci-fi',
+  elites:[
+   ['晶像诱饵','clone','制造折光诱饵后侧移'],
+   ['晶屑布雷者','mines','埋设可射爆的感应雷封锁矿道'],
+   ['静电导体','shock','为晶廊充电，逼人上高台'],
+   ['静默晶钟','silence','封住冲刺和滑铲的技能区'],
+   ['双晶哨卫','twin','两具身体交替受护盾保护']
+  ],
+  template:'mine-shaft',variant:2,zone:'underground',mat:'concrete',mechanic:'beam',final:false
+ },
+ {
+  name:'熔线中庭',sub:'熔渠都市 / 骑楼通廊与熔流广场',
+  goal:'关闭熔渠闸截断热区，借骑楼立柱切段长视线，从侧廊压入中庭控制台。',
+  colors:[0x574039,0x8c4a34,0xe87a3c,0xffd39a,0x30191c],
+  floors:['熔渠下廊','骑楼通廊','中庭控制层'],console:'中庭熔流台',style:'urban',
+  elites:[
+   ['绕廊影','flank','从骑楼另一侧现身包抄'],
+   ['跃渠兵','leap','跳砸目标位置并震开玩家'],
+   ['熔流巨像','molten','熔渣扩散，断闸后核心易伤'],
+   ['喷渠推手','push','喷流把人推离掩体，关闸后失效'],
+   ['折光司祭','reflect','短时反射弹幕，等盾落下']
+  ],
+  template:'urban-atrium',variant:0,zone:'hall',mat:'metal',mechanic:'lava',final:false
+ },
+ {
+  name:'潮汐泵核',sub:'深水泵核 / 淹水管廊与干区高台',
+  goal:'先在上层旋开排水总阀，再从低管道匍匐穿到泵核大厅完成芯组接管。',
+  colors:[0x344b57,0x376f7d,0x68c6d6,0xc9f3f7,0x142b36],
+  floors:['淹水管廊','泵核大厅','阀控高台'],console:'泵芯接管台',style:'water',
+  elites:[
+   ['洄核电鳗','eel','积水中突进，排水后失速'],
+   ['锚域泵监','gravity','投放可击毁的引力锚压住走位'],
+   ['水闸锁卫','lock','短时锁死一侧水闸，另一侧常通'],
+   ['弧流导体','shock','为下层积水充电，逼人上干区'],
+   ['网封泵兵','web','在窄管口织网封路，火力可清除']
+  ],
+  template:'pumpworks',variant:1,zone:'underground',mat:'water',mechanic:'water',final:false
+ },
+ {
+  name:'赤核升井',sub:'要塞垂直井 / 分段闸台与熔线井道',
+  goal:'逐段开启升井闸台向上推进，用护栏高低差顶住熔线井道的连续反扑。',
+  colors:[0x4a3230,0x8c3f33,0xeb6f45,0xffd9a0,0x2b1418],
+  floors:['井底熔沟','分段闸台','升井顶台'],console:'升井分段闸',style:'industrial',
+  elites:[
+   ['升井冲锋者','charge','沿井道中轴直线冲撞，借立柱错位'],
+   ['拆井工兵','demolish','标记并炸碎掩体，能拆标记'],
+   ['熔线喷手','flame','持续热浪逼人离开井底熔沟'],
+   ['井闸钳手','latch','使正在操作面板的人短时停手'],
+   ['井道吹哨人','summon','吹哨召援，受击可打断']
+  ],
+  template:'elevator-shaft',variant:2,zone:'forge',mat:'metal',mechanic:'lava',final:false
+ },
+ {
+  name:'镜海全息域',sub:'全息矩阵 / 分区方阵与折光回廊',
+  goal:'重组全息方阵让隔断错位，从折光回廊切入中央域关闭四角相位锚。',
+  colors:[0x3b3f63,0x535f97,0x9fb6f5,0xe8eeff,0x151733],
+  floors:['矩阵基井','全息方阵','折光回廊'],console:'矩阵重组台',style:'mirror',
+  elites:[
+   ['镜海诱影','clone','制造全息诱饵后侧移'],
+   ['叶轮相卫','fan','叶轮正面防护强，绕到背面'],
+   ['相位弩手','pierce','相位射击削穿薄光屏'],
+   ['静默钟','silence','封住冲刺和滑铲的技能区'],
+   ['棱甲双生','twin','两具身体交替受护盾保护']
+  ],
+  template:'holo-array',variant:0,zone:'hall',mat:'metal',mechanic:'beam',final:false
+ },
+ {
+  name:'砂海星门',sub:'荒漠遗迹 / 冷月长道与旋转石阵',
+  goal:'校准星门环阵打开四向缺口，沿冷月长道顶住环形据点反扑并启动门枢。',
+  colors:[0x5c4a3a,0x94704a,0xe6ab5c,0xffe6ad,0x332318],
+  floors:['沙下门窖','旋转石阵','星门枢台'],console:'星门枢控台',style:'outdoor',
+  elites:[
+   ['锚域门监','gravity','投放可摧毁的引力锚压住走位'],
+   ['砂雷布设者','mines','埋设可射爆的感应雷封锁石阵缺口'],
+   ['砂熔巨像','molten','熔渣扩散，星门供电后易伤'],
+   ['风口推手','push','喷流把人推离掩体'],
+   ['双生门卫','twin','两具身体交替受护盾保护']
+  ],
+  template:'desert-ruins',variant:1,zone:'outdoor',mat:'sand',mechanic:'core',final:false
+ },
+ {
+  name:'终轨观测环',sub:'深空观测 / 星图穹顶与对接廊桥',
+  goal:'转动观测环让廊桥对接终轨信标，避开穹顶长视线逐个校准锚点并夺取终轨台。',
+  colors:[0x303b58,0x3e5385,0x82aef2,0xdcecff,0x0b1329],
+  floors:['星图底层','观测环台','穹顶对接桥'],console:'终轨校准台',style:'sci-fi',
+  elites:[
+   ['吊舱调度','crane','标记落点后砸下移动吊舱'],
+   ['联锁技师','link','给同层精英挂护甲，可打断'],
+   ['穹梯锁卫','lock','短时锁死一侧楼梯，另一侧常开'],
+   ['星轨射手','pierce','沿环形长视线穿透薄掩体'],
+   ['核门重盾','shield','正面举盾推进，侧后装甲留缝']
+  ],
+  template:'observation-ring',variant:2,zone:'hall',mat:'metal',mechanic:'beam',final:false
+ },
+ {
+  name:'寂核王庭',sub:'最终决战 / 中央核心与环形王座台',
+  goal:'在寂核王庭击破终局守卫，逐一关闭四角能量锚并完成终星核心过载决战。',
+  colors:[0x3f2b2a,0x8f3a2c,0xf29246,0xfff0c8,0x320b14],
+  floors:['核心下沉区','决战王庭','环形王座台'],console:'终星过载台',style:'core',
+  elites:[
+   ['终核冲锋者','charge','沿王庭中轴直线冲撞，借立柱错位'],
+   ['裂域工兵','demolish','标记并炸碎掩体，能拆标记'],
+   ['终域锚手','gravity','投放可摧毁的引力锚压住走位'],
+   ['熔冠巨像','molten','熔渣扩散，核心过载后易伤'],
+   ['折光祭司','reflect','短时反射弹幕，等盾落下']
+  ],
+  template:'fortress-arena',variant:0,zone:'forge',mat:'metal',mechanic:'core',final:true
+ }
+];

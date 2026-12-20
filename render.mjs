@@ -1,12 +1,12 @@
 import * as T from 'three';
-import {builtCharacter,characterVisual,firstPersonHands,loadCharacterAssets,loadDeltaAssets,characterLod,weaponStyle,applyWeaponStyle,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.2350';
+import {builtCharacter,characterVisual,firstPersonHands,loadCharacterAssets,loadDeltaAssets,characterLod,weaponStyle,applyWeaponStyle,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.2450';
 import {createHumanoidRig,createMotionPose,sampleCharacterMotion} from './character-motion.mjs';
-import {makeWorld,makeDuelWorld,mapKey,STANCES,TEAMS,WEAPONS,BUBBLE,aim,rayWorld,partActive,partPosition,clamp} from './world.mjs?v=2026.12.20.2350';
-import {buildRelayScene} from './relay-scene.mjs?v=2026.12.20.2350';
-import {frontierGunModel,frontierActorWeapons,restoreFrontierWeapons,disposeFrontierWeapons} from './frontier-weapons.mjs?v=2026.12.20.2350';
-import {frontierArcDots,frontierArcDisc,frontierArcRing,frontierSparkGeometry,frontierSparkMaterial,frontierBubbleGeometry,frontierBubbleMaterial,frontierSwingArc,frontierIndicatorRing,frontierMarkerGeometry,frontierTrailMaterial,disposeFrontierFx} from './frontier-fx.mjs?v=2026.12.20.2350';
-import {frontierPickup,frontierNadeModel,frontierNadeWorld,frontierDanger,frontierPad,frontierSlashArc,frontierImpactFx,frontierTracer,frontierMuzzleFlash,frontierCasing,disposeFrontierProps} from './frontier-props.mjs?v=2026.12.20.2350';
-import {frontierMaterials,frontierDecorParts,frontierCrateDetail,disposeFrontierScene} from './frontier-scene.mjs?v=2026.12.20.2350';
+import {makeWorld,makeDuelWorld,mapKey,STANCES,TEAMS,WEAPONS,BUBBLE,aim,rayWorld,partActive,partPosition,clamp} from './world.mjs?v=2026.12.20.2450';
+import {buildRelayScene} from './relay-scene.mjs?v=2026.12.20.2450';
+import {frontierGunModel,frontierActorWeapons,restoreFrontierWeapons,disposeFrontierWeapons} from './frontier-weapons.mjs?v=2026.12.20.2450';
+import {frontierArcDots,frontierArcDisc,frontierArcRing,frontierSparkGeometry,frontierSparkMaterial,frontierBubbleGeometry,frontierBubbleMaterial,frontierSwingArc,frontierIndicatorRing,frontierMarkerGeometry,frontierTrailMaterial,disposeFrontierFx} from './frontier-fx.mjs?v=2026.12.20.2450';
+import {frontierPickup,frontierNadeModel,frontierNadeWorld,frontierDanger,frontierPad,frontierSlashArc,frontierImpactFx,frontierTracer,frontierMuzzleFlash,frontierCasing,disposeFrontierProps} from './frontier-props.mjs?v=2026.12.20.2450';
+import {frontierMaterials,frontierDecorParts,frontierCrateDetail,disposeFrontierScene} from './frontier-scene.mjs?v=2026.12.20.2450';
 const soft=new T.Vector3(), _p=new T.Vector3(), _q=new T.Vector3(), _d=new T.Vector3();
 const damp=(a,b,dt,k)=>T.MathUtils.lerp(a,b,1-Math.exp(-dt*k));
 // frontier-fx 共享几何为模块缓存单例（userData.frontierFxShared），已自带 XZ 朝向，勿再 rotateX，
@@ -50,7 +50,7 @@ function geometry(parts){const pos=[],normal=[],uv=[],colors=[],indices=[];const
 const addBox=(g,x,y,z,w,h,d,m)=>{const a=new T.Mesh(boxGeo,m);a.position.set(x,y,z);a.scale.set(w,h,d);g.add(a);return a;};
 const ink=mat(0x202831),bone=mat(0x9aa399),metal=mat(0x485967,{metalness:.4}), blue=neon(0x82dbff,.9),signal=neon(0xffc477,.82),green=neon(0x77f6ac,.8);
 const schemes=[0xef8569,0x62d6d8,0xec8450,0xc5a1fd,0x70a8ff];
-// 30 关复用 5 档精英配色：前 5 关逐关对应原色，之后按 stage%5 循环，保证每关都取到有效颜色。
+// 50 关复用 5 档精英配色：前 5 关逐关对应原色，之后按 stage%5 循环，保证每关都取到有效颜色。
 const scheme=stage=>schemes[((Math.trunc(Number(stage))||0)%5+5)%5];
 const names=['charge','shield','web','summon','crane','eel','shock','fan','mines','push','hook','leap','flame','link','molten','clone','pierce','silence','flank','reflect','gravity','lock','twin','demolish','latch'];
 const actorMaps=new Map();
@@ -263,10 +263,10 @@ export class View{
   const batches=new Map();
   // 箱体细节：parts 的 (x,y,z) 是盒中心、w/h/d 是外接尺寸（与 geometry(parts) 一致），故细节 Mesh 直接放在 (b.x,b.y,b.z)，无需 y 偏移。
   // 动态部件把细节挂到其 ms 子节点上，位置取 (0,0,0)，随 partActive / partPosition 一起移动和隐藏。
-  // 先收集候选再统一分配：最多 4 个较大的 steel/sand 掩体挤进原有预算，其余仍给 crate/cart，总数不超过 CRATE_DETAIL_CAP。
+  // 先收集候选再统一分配：最多 4 个较大的 steel/sand/barrier 掩体挤进原有预算，其余仍给 crate/cart/container/slit，总数不超过 CRATE_DETAIL_CAP。
   let detailN=0;const detailCandidates=[];
   const addDetail=(b,parent)=>{
-   const crate=['crate','cart'].includes(b.kind),cover=['steel','sand'].includes(b.kind);
+   const crate=['crate','cart','container','slit'].includes(b.kind),cover=['steel','sand','barrier'].includes(b.kind);
    if(!crate&&!cover||b.h<.6||Math.min(b.w,b.d)<.5||b.w*b.h*b.d<.8)return;
    detailCandidates.push({b,parent,crate});
   };
@@ -283,7 +283,7 @@ export class View{
   this.map.userData.crateDetails=detailN;
   const decor=(kind,x,y,z,w,h,d)=>{const key=`${kind}:decor`;if(!batches.has(key))batches.set(key,[]);batches.get(key).push({kind,x,y,z,w,h,d});};
   for(const p of frontierDecorParts(i,{hx,hz,levels}))decor(p.kind,p.x,p.y,p.z,p.w,p.h,p.d);
-  for(const b of batches.values()){const name=b[0].kind,a=new T.Mesh(geometry(b),this.mats[name]);a.castShadow=!['trim','light','mark','belt','step'].includes(name);a.receiveShadow=true;this.map.add(a);}
+  for(const b of batches.values()){const name=b[0].kind,a=new T.Mesh(geometry(b),this.mats[name]);a.castShadow=!['trim','light','mark','belt','step','grate'].includes(name);a.receiveShadow=true;this.map.add(a);}
   }
   // 灯位按 hx/hz/floorH 比例缩放并 clamp 在场地内（原场地系数均为 1）；relay 分支保持原样。
   const lampX=clamp(11*(hx/24),-hx+1,hx-1),lampZ0=clamp(7*(hz/26),-hz+1,hz-1),lampZ1=clamp(-12*(hz/26),-hz+1,hz-1),lampY=2.76*(floorH/4);

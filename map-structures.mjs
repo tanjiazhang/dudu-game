@@ -1,5 +1,6 @@
-// 蓝图几何构建器：第 2-30 关的空间结构全部由 blueprint 的 site/shape/main/houses/road 决定，第 1 关仍由 legacy 骨架生成。
-// 纯函数 + ctx：不 import 任何模块，顶层无 DOM/window 依赖；id 分配与越层/越界裁剪由调用方完成。
+import {buildCoverKit,COVER_KIT_PROTOTYPES} from './cover-kit.mjs';
+// 蓝图几何构建器：第 2-50 关的空间结构全部由 blueprint 的 site/shape/main/houses/road 决定，第 1 关仍由 legacy 骨架生成。
+// 纯函数 + ctx：只 import 纯函数掩体原型库，顶层无 DOM/window 依赖；id 分配与越层/越界裁剪由调用方完成。
 // 约定：f*4 是第 f 层地面；带 tier 的掩体 h=H[tier]、y=f*4+H[tier]/2、不使用 base；
 // 楼梯只 push 定义（16 级踏板与 .28 宽护栏由 world.mjs 统一生成），上层楼板按楼梯洞网格切分。
 // 结构族：indoor 多层主楼（楼板洞/外墙/内隔墙/立柱/掩体/屋顶）、非 indoor 局部小房子（门洞/屋顶/二层楼板）、
@@ -57,8 +58,17 @@ export function buildBlueprint(bp,ctx){
   return dx*dx+dz*dz<r*r;
  });
  const inHouse=(x,z,w,d)=>houseBoxes.some(h=>Math.abs(x-h.x)<h.w/2+w/2+.7&&Math.abs(z-h.z)<h.d/2+d/2+.7);
- const nearStair=(f,x,z,w,d)=>stairs.some(s=>(s.level===f||s.level+1===f)
-  &&Math.abs(x-s.x)<s.w/2+w/2+.5&&z+d/2>s.end-.8&&z-d/2<s.start+.7);
+ // 除楼梯洞带状保护外，再保留上下端通行站位：入口在 s.level 层 (s.x, s.start+.9)，
+ // 出口在 s.level+1 层 (s.x, s.end-.78)；用与 blocked 相同的盒到圆心最近距离算法，圆盘半径 1.4 覆盖 fits 的 .32 半径并留出走位余量。
+ const nearStair=(f,x,z,w,d)=>stairs.some(s=>{
+  if(s.level!==f&&s.level+1!==f)return false;
+  if(Math.abs(x-s.x)<s.w/2+w/2+.5&&z+d/2>s.end-.8&&z-d/2<s.start+.7)return true;
+  const r=1.4,hold=(ex,ez)=>{
+   const dx=Math.max(0,Math.abs(ex-x)-w/2),dz=Math.max(0,Math.abs(ez-z)-d/2);
+   return dx*dx+dz*dz<r*r;
+  };
+  return (s.level===f&&hold(s.x,s.start+.9))||(s.level+1===f&&hold(s.x,s.end-.78));
+ });
  const inLane=(x,z,w,d)=>roadW>0&&Math.abs(x)-w/2<roadW/2+1;
  // 上层楼板轮廓：atrium 中庭挑空、cross 十字翼、square 切角矩形、rect/long 完整矩形
  const onDeck=(f,x,z,w,d)=>{
@@ -291,7 +301,7 @@ export function buildBlueprint(bp,ctx){
   for(let k=0;k<list.length;k++){
    const [x,z]=list[k],tier=TIERS[(k+seed)%3],b=cover(f,x,z,tier,2,1.2);
    if(b)got.add(tier);
-   if(k>24&&got.size===3)break;
+   if(k>16&&got.size===3)break;
   }
   for(const tier of TIERS)if(!got.has(tier)){
    let done=false;
@@ -308,4 +318,8 @@ export function buildBlueprint(bp,ctx){
  if(spd)p('supply',spd.x,spd.f|0,spd.z,'补给终端','supply');
  if(vpd)p('vent',vpd.x,vpd.f|0,vpd.z,cfg?.final?'终核泄压阀':'核心泄压阀','vent');
  p('exit',ex[0],exitF|0,ex[1],cfg?.final?'完成撤离':'开启下一关','exit');
+
+ // 追加：原型掩体库（COVER_KIT_PROTOTYPES 的 12 个原型按 theme 子族 + seed 确定性铺放），
+ // 复用本函数的 can/A/H/F/R/seed/padMap 组装 ctx；不改上面 10 个步骤的几何语义。
+ buildCoverKit(bp,{add:A,can,H,F,R,seed,site,shape,hx,hz,L,theme:bp.theme??'sci-fi',padMap,cfg,parts});
 }

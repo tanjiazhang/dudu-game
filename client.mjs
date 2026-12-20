@@ -1,10 +1,10 @@
-import {View} from './render.mjs?v=2026.12.20.2400';
-import {CHARACTER_STYLE_LABELS,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.2400';
-import {AudioEngine} from './audio.mjs?v=2026.12.20.2400';
-import {STAGES,WEAPONS,NADES,STANCES,TEAMS,DUEL_MAPS,DEFAULT_DUEL_MAP,duelMapId,mapKey,aim,rayBox,rayWorld,clamp,locomotion,partActive,partPosition,playerHit,predictThrow,support} from './world.mjs?v=2026.12.20.2400';
-import {addPlayer,makeRoom,command,tick,snapshot,TALENTS,DUEL} from './game.mjs?v=2026.12.20.2400';
-import {installFrontierIcons,frontierIcon,FRONTIER_ICONS} from './frontier-icons.mjs?v=2026.12.20.2400';
-import {blueprintOf} from './stage-blueprints.mjs?v=2026.12.20.2400';
+import {View} from './render.mjs?v=2026.12.20.2450';
+import {CHARACTER_STYLE_LABELS,DEFAULT_CHARACTER_STYLE,resolveCharacterStyle} from './characters.mjs?v=2026.12.20.2450';
+import {AudioEngine} from './audio.mjs?v=2026.12.20.2450';
+import {STAGES,WEAPONS,NADES,STANCES,TEAMS,DUEL_MAPS,DEFAULT_DUEL_MAP,duelMapId,mapKey,aim,rayBox,rayWorld,clamp,locomotion,partActive,partPosition,playerHit,predictThrow,support} from './world.mjs?v=2026.12.20.2450';
+import {addPlayer,makeRoom,command,tick,snapshot,TALENTS,DUEL} from './game.mjs?v=2026.12.20.2450';
+import {installFrontierIcons,frontierIcon,FRONTIER_ICONS} from './frontier-icons.mjs?v=2026.12.20.2450';
+import {blueprintOf} from './stage-blueprints.mjs?v=2026.12.20.2450';
 const $=id=>document.getElementById(id),set=(id,v)=>{const o=$(id);if(o.textContent!==String(v))o.textContent=v;},hide=(id,v)=>$(id).hidden=v;
 installFrontierIcons();
 const fiIcon=(id,cls='fi-sm')=>frontierIcon(FRONTIER_ICONS[id]?id:'diamond',cls);
@@ -17,7 +17,7 @@ const defaults={keys:initial(),touchLayout:{},touchScale:1,sensitivity:.45,quali
 const store={get(k){try{return localStorage.getItem(k);}catch{return null;}},put(k,v){try{localStorage.setItem(k,v);}catch{}}};
 let settings;try{const v2=store.get('faultline-settings-v2'),s=JSON.parse(v2||store.get('faultline-settings')||'{}');if(!v2){delete s.quality;delete s.sensitivity;}settings={...defaults,...s,keys:{...initial(),...s.keys},touchLayout:{...(s.touchLayout||{})}};if(!v2){for(const k of Object.keys(defs))if(k!=='slide'&&settings.keys[k]==='KeyX')settings.keys[k]=['AltLeft','KeyB','KeyN','KeyJ'].find(v=>!Object.values(settings.keys).includes(v))??settings.keys[k];settings.keys.slide='KeyX';}}catch{settings={...defaults,keys:initial(),touchLayout:{}};}
 function save(){store.put('faultline-settings-v2',JSON.stringify(settings));}
-const BUILD='2026.12.20.2400';{const b=$('build');if(b)b.textContent=`版本 v${BUILD}`;}
+const BUILD='2026.12.20.2450';{const b=$('build');if(b)b.textContent=`版本 v${BUILD}`;}
 function keyName(k){if(!k)return '—';return ({Space:'空格',ShiftLeft:'左 Shift',ShiftRight:'右 Shift',ControlLeft:'左 Ctrl',ControlRight:'右 Ctrl',Escape:'Esc',Mouse0:'鼠标左键',Mouse1:'鼠标中键',Mouse2:'鼠标右键',Mouse3:'鼠标侧键 1',Mouse4:'鼠标侧键 2'}[k]??k.replace(/^Key|^Digit/,''));}
 let view=null;try{view=new View($('world'));view.quality(settings.quality);}catch(e){console.error(e);status('此浏览器无法创建 WebGL 2 场景，请启用硬件加速或使用支持 WebGL 2 的桌面浏览器。',true);for(const b of ['solo','create'])$(b).disabled=true;$('joinForm').querySelector('button').disabled=true;}
 function status(s,error=false){set('lobbyStatus',s);$('lobbyStatus').classList.toggle('error',error);}
@@ -332,7 +332,7 @@ function toast(t){set('toast',t);$('toast').classList.add('on');toastUntil=perfo
 function bar(id,a,b){$(id).style.width=`${clamp(a/(b||1)*100,0,100).toFixed(1)}%`;}
 const ZONE_KEYS=['hall','forge','underground','outdoor'],MAT_KEYS=['concrete','metal','water','sand'];
 function audioZone(){if(!state)return 'hall';
- // 单挑沿用原有两图语义；战役优先读三十关元数据的 zone，未知值退回旧 style 推断。
+ // 单挑沿用原有两图语义；战役优先读五十关元数据的 zone，未知值退回旧 style 推断。
  if(state.mode==='duel')return (DUEL_MAPS[duelMapId(state.duelMap)]||{}).style==='relay'?'hall':'outdoor';
  const zone=STAGES[state.stage]?.zone;if(ZONE_KEYS.includes(zone))return zone;
  const style=STAGES[state.stage]?.style;
@@ -825,7 +825,7 @@ document.addEventListener('gesturestart',e=>e.preventDefault());
 let stepAcc=0,lastFootY=0,footReady=false;
 function stepMaterial(){
  if(!state)return 'concrete';
- // 单挑沿用原有两图语义；战役优先读三十关元数据的 mat，未知值退回旧 style 推断。
+ // 单挑沿用原有两图语义；战役优先读五十关元数据的 mat，未知值退回旧 style 推断。
  if(state.mode==='duel')return activeMap(state).style==='relay'?'metal':'sand';
  const mat=STAGES[state.stage]?.mat;if(MAT_KEYS.includes(mat))return mat;
  const style=STAGES[state.stage]?.style;

@@ -17,13 +17,13 @@ import {createGameServer} from './server.mjs';
 import {frontierActorWeapons,frontierGunModel,frontierWeaponRoles} from './frontier-weapons.mjs';
 import {frontierPickup,frontierNadeModel,frontierNadeWorld,frontierDanger,FRONTIER_NADE_COLORS} from './frontier-props.mjs';
 import * as frontierFx from './frontier-fx.mjs';
-import {frontierMaterials} from './frontier-scene.mjs';
+import {frontierMaterials,frontierDecorParts} from './frontier-scene.mjs';
 import {FRONTIER_ICONS,FRONTIER_ICON_KEYS,FRONTIER_ICON_PREFIX,installFrontierIcons,frontierIcon} from './frontier-icons.mjs';
 const ELITE_KINDS=Object.freeze(['charge','shield','web','summon','crane','eel','shock','fan','mines','push','hook','leap','flame','link','molten','clone','pierce','silence','flank','reflect','gravity','lock','twin','demolish','latch']);
 const MOB_KINDS=new Set(['grunt','crawler','boss','cloneDecoy',...ELITE_KINDS]);
-const PART_KINDS=new Set(['wall','foundation','deck','pillar','steel','cart','crate','sand','rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror']);
+const PART_KINDS=new Set(['wall','foundation','deck','pillar','steel','cart','crate','sand','rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror','barrier','slit','container','grate']);
 const ZONES=new Set(['hall','forge','underground','outdoor']),MATS=new Set(['concrete','metal','water','sand']),MECHANICS=new Set(['rail','water','lava','beam','core','none']);
-const NEW_MODULES=Object.freeze(['stages.mjs','world-templates.mjs','stage-data-a.mjs','stage-data-b.mjs','stage-data-c.mjs','maps-sci-fi.mjs','maps-industrial.mjs','maps-varied.mjs','stage-blueprints.mjs','blueprints-a.mjs','blueprints-b.mjs','blueprints-c.mjs','map-structures.mjs']);
+const NEW_MODULES=Object.freeze(['stages.mjs','world-templates.mjs','stage-data-a.mjs','stage-data-b.mjs','stage-data-c.mjs','maps-sci-fi.mjs','maps-industrial.mjs','maps-varied.mjs','stage-blueprints.mjs','blueprints-a.mjs','blueprints-b.mjs','blueprints-c.mjs','map-structures.mjs','stage-data-d.mjs','stage-data-e.mjs','blueprints-d.mjs','blueprints-e.mjs','cover-kit.mjs']);
 const step=1/60;
 const run=(r,s)=>{for(let i=0;i<Math.round(s*60);i++)tick(r,step);};
 const act=(r,p,a,v)=>command(r,p,{t:'act',a,v});
@@ -71,7 +71,7 @@ test('每套风格覆盖全部关卡怪物：首领、爬行者、诱饵与 25 �
   primeCharacterAssets({operative,elite,delta,clone});
   const eliteKinds=[...new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1])))];
   const kinds=['grunt','crawler','boss','cloneDecoy',...eliteKinds];
-  assert.equal(eliteKinds.length,25,'30 关精英去重后仍是 25 种技能');
+  assert.equal(eliteKinds.length,25,'50 关精英去重后仍是 25 种技能');
   assert.equal(kinds.length,29,'4 种基础怪物 + 25 种精英');
   assert.deepEqual(new Set(eliteKinds),new Set(ELITE_KINDS),'精英 kind 必须落在合法集合');
   assert.ok(kinds.every(k=>MOB_KINDS.has(k)),`非法 kind: ${kinds.filter(k=>!MOB_KINDS.has(k))}`);
@@ -149,8 +149,8 @@ test('三角洲干员蒙皮骨架接入共享动作层，握持与挂点坐标�
  }finally{if(image===undefined)delete globalThis.createImageBitmap;else globalThis.createImageBitmap=image;if(self===undefined)delete globalThis.self;else globalThis.self=self;}
 });
 
-test('三十关递进、25 个不同精英技能，且每层楼梯上下可通过',()=>{
- assert.equal(STAGES.length,30);assert.equal(STAGE_COUNT,30);assert.equal(FINAL_STAGE,29);
+test('五十关递进、25 个不同精英技能，且每层楼梯上下可通过',()=>{
+ assert.equal(STAGES.length,50);assert.equal(STAGE_COUNT,50);assert.equal(FINAL_STAGE,49);
  assert.equal(new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1]))).size,25);
  for(let i=0;i<STAGES.length;i++){const w=makeWorld(i);assert.equal(w.patrols.length,5);
   if(!w.stairs.length)continue; // 单层蓝图关卡没有楼梯组，跳过上下行检查
@@ -198,12 +198,12 @@ test('楼梯护栏与踏板无共面重叠，级深等于级距（防 z-fighting
   }
  }
 });
-test('29 关蓝图宏观结构差异：key、层数、场地类型与尺寸各异，室内关卡不嵌小房子',()=>{
+test('49 关蓝图宏观结构差异：key、层数、场地类型与尺寸各异，室内关卡不嵌小房子',()=>{
  const partSig=b=>[b.kind,b.x,b.y,b.z,b.w,b.h,b.d].join('|');
  const worlds=STAGES.map((_,i)=>makeWorld(i)),sets=worlds.map(w=>new Set(w.parts.map(partSig)));
  assert.equal(worlds[0].topo.key,'hall','第 1 关仍为 legacy 大厅骨架');
- assert.equal(new Set(sets.map(s=>[...s].sort().join('#'))).size,30,'30 关几何签名应各不相同，地形不只差配色');
- assert.equal(new Set(worlds.slice(1).map(w=>w.topo.key)).size,29,'29 关蓝图结构 key 应各不相同');
+ assert.equal(new Set(sets.map(s=>[...s].sort().join('#'))).size,50,'50 关几何签名应各不相同，地形不只差配色');
+ assert.equal(new Set(worlds.slice(1).map(w=>w.topo.key)).size,49,'49 关蓝图结构 key 应各不相同');
  assert.ok(new Set(worlds.slice(1).map(w=>w.topo.levels)).size>=3,'蓝图关卡层数应覆盖 1/2/3/4 层中至少 3 档');
  assert.ok(new Set(worlds.slice(1).map(w=>w.topo.site)).size>=3,'蓝图关卡场地类型应至少 3 种');
  assert.ok(new Set(worlds.slice(1).map(w=>w.topo.hx+':'+w.topo.hz)).size>=8,'蓝图关卡场地尺寸应至少 8 种组合');
@@ -215,9 +215,9 @@ test('29 关蓝图宏观结构差异：key、层数、场地类型与尺寸各�
   assert.ok(!w.stairs.some(s=>/^bp-hs/.test(s.id)),`第 ${i+1} 关室内关卡不应生成小房子楼梯结构`);
  }
 });
-test('29 关蓝图结构契约：校验通过、室内与小房子互斥、levels 公式与 world.topo 一致',()=>{
+test('49 关蓝图结构契约：校验通过、室内与小房子互斥、levels 公式与 world.topo 一致',()=>{
  const check=validateBlueprints();assert.equal(check.ok,true,check.errors.join('; '));
- assert.equal(BLUEPRINTS.length,30);assert.equal(BLUEPRINT_COUNT,29);assert.equal(BLUEPRINTS[0],null,'第 1 关沿用 legacy 骨架');
+ assert.equal(BLUEPRINTS.length,50);assert.equal(BLUEPRINT_COUNT,49);assert.equal(BLUEPRINTS[0],null,'第 1 关沿用 legacy 骨架');
  for(let i=1;i<=BLUEPRINT_COUNT;i++){
   const bp=blueprintOf(i);assert.ok(bp,`第 ${i+1} 关缺少蓝图`);
   if(bp.site==='indoor'){
@@ -233,7 +233,7 @@ test('29 关蓝图结构契约：校验通过、室内与小房子互斥、level
   assert.equal(makeWorld(i).topo.levels,bp.levels,`第 ${i+1} 关 world.topo.levels 应与蓝图一致`);
  }
 });
-test('三十关布怪不嵌入障碍：每只怪可站立、可移动、楼层正确且回巢点安全',()=>{
+test('五十关布怪不嵌入障碍：每只怪可站立、可移动、楼层正确且回巢点安全',()=>{
  const mobHeight=e=>e.kind==='boss'?3.35:e.kind==='crawler'?.78:e.kind==='twin'?1.9:e.elite?1.98:1.57;
  let count=0;
  for(let n=0;n<STAGE_COUNT;n++){
@@ -251,11 +251,11 @@ test('三十关布怪不嵌入障碍：每只怪可站立、可移动、楼层�
    assert.ok(Math.hypot(e.x-e.home.x,e.z-e.home.z)<.01,`第 ${n+1} 关 ${e.id} 回巢点不在安全位置`);
   }
  }
- assert.ok(count>=400,'三十关怪物总量应覆盖每关多层布怪');
+ assert.ok(count>=700,'五十关怪物总量应覆盖每关多层布怪');
 });
-test('三十关合法性：16 个模板、分区机关、三档掩体、坐标边界与碰撞索引逐关校验',()=>{
+test('五十关合法性：16 个模板、分区机关、三档掩体、坐标边界与碰撞索引逐关校验',()=>{
  assert.equal(Object.keys(WORLD_TEMPLATES).length,16,'模板注册表应为 16 个');
- assert.equal(new Set(STAGES.map(s=>s.template)).size,16,'30 关覆盖 16 个模板');
+ assert.equal(new Set(STAGES.map(s=>s.template)).size,16,'50 关覆盖 16 个模板');
  for(let i=0;i<STAGES.length;i++){
   const cfg=STAGES[i];
   assert.equal(cfg.elites.length,5,`第 ${i+1} 关应有 5 个精英`);
@@ -351,7 +351,7 @@ test('三种初始装备、快速点射、换弹、血包、单人暂停与天�
  p.health=40;click(r,p,'heal');assert.equal(p.health,92);assert.equal(p.kit,0);act(r,p,'pause');const t=r.time;run(r,2);assert.equal(r.time,t);act(r,p,'pause');tick(r,step);assert.ok(r.time>t);
  p.points=1;click(r,p,'talent',2);assert.equal(p.defense,37);assert.equal(p.max,103);click(r,p,'respec');assert.equal(p.defense,30);assert.equal(p.points,1);
 });
-test('闸门工作、三十关顺序结算、双生只计一个目标、Boss 三阶段与撤离',()=>{
+test('闸门工作、五十关顺序结算、双生只计一个目标、Boss 三阶段与撤离',()=>{
  const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');
  // 蓝图关卡层数与墙体各不相同：楼层只从 topo.floors 取（优先较高层），并在场地内用 rayWorld 找一条 -z 方向、长约 2.1 米的无遮挡通道。
  const lane=(aimOff,dist=2.1)=>{
@@ -380,8 +380,8 @@ test('闸门工作、三十关顺序结算、双生只计一个目标、Boss 三
   assert.equal(r.elites,5,`战区 ${level+1} 精英计数`);if(level===FINAL_STAGE)break;
   assert.equal(r.ready,true);const exit=r.world.pads.find(a=>a.type==='exit');Object.assign(p,{x:exit.x,y:exit.y,z:exit.z+1.1,interact:0});click(r,p,'use');
  }
- assert.ok(p.level>1);assert.ok(p.mods[1]>=25,'三十关累计改件');
- // 三十关累计的大量改件会让单发弱点伤害直接击杀首领，先归一化到旧 5 关的量级再验三阶段。
+ assert.ok(p.level>1);assert.ok(p.mods[1]>=25,'五十关累计改件');
+ // 五十关累计的大量改件会让单发弱点伤害直接击杀首领，先归一化到旧 5 关的量级再验三阶段。
  p.mods[1]=25;
  const b=r.mob.boss;assert.equal(b.phase,1);
  const bossShot=()=>{const ch=lane(2.2,2.1);r.bullets={};r.haz={};Object.assign(b,{x:ch.x,y:ch.y,z:ch.z,attack:r.time+100,cast:0,stunUntil:r.time+100});shot(r,p,b,ch.aim,2.1);};
@@ -418,7 +418,7 @@ test('真实 WebSocket：四人房、输入和机关双端同步、错误码与�
  const {server,rooms,wss}=createGameServer();server.listen(0,'127.0.0.1');await once(server,'listening');t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});const port=server.address().port;const url=`ws://127.0.0.1:${port}/room`;
  for(const path of ['/','/style.css','/world.mjs','/render.mjs','/client.mjs','/vendor/three.module.js','/vendor/three.core.js','/frontier-weapons.mjs','/frontier-props.mjs','/frontier-icons.mjs','/frontier-scene.mjs','/frontier-hud.css']){const res=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(res.status,200,path);await res.arrayBuffer();}
  assert.equal((await fetch(`http://127.0.0.1:${port}/package.json`)).status,404);
- for(const path of ['/characters.mjs','/character-motion.mjs','/relay-scene.mjs','/frontier-weapons.mjs','/frontier-props.mjs','/frontier-icons.mjs','/frontier-scene.mjs','/stages.mjs','/world-templates.mjs','/stage-data-a.mjs','/stage-data-b.mjs','/stage-data-c.mjs','/maps-sci-fi.mjs','/maps-industrial.mjs','/maps-varied.mjs','/vendor/three-addons/loaders/GLTFLoader.js','/vendor/three-addons/utils/BufferGeometryUtils.js','/vendor/three-addons/utils/SkeletonUtils.js']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.match(asset.headers.get('content-type'),/^text\/javascript/,path);await asset.arrayBuffer();}
+ for(const path of ['/characters.mjs','/character-motion.mjs','/relay-scene.mjs','/frontier-weapons.mjs','/frontier-props.mjs','/frontier-icons.mjs','/frontier-scene.mjs','/stages.mjs','/world-templates.mjs','/stage-data-a.mjs','/stage-data-b.mjs','/stage-data-c.mjs','/stage-data-d.mjs','/stage-data-e.mjs','/blueprints-d.mjs','/blueprints-e.mjs','/cover-kit.mjs','/maps-sci-fi.mjs','/maps-industrial.mjs','/maps-varied.mjs','/vendor/three-addons/loaders/GLTFLoader.js','/vendor/three-addons/utils/BufferGeometryUtils.js','/vendor/three-addons/utils/SkeletonUtils.js']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.match(asset.headers.get('content-type'),/^text\/javascript/,path);await asset.arrayBuffer();}
  const skin=await fetch(`http://127.0.0.1:${port}/frontier-hud.css`);assert.match(skin.headers.get('content-type'),/^text\/css/);assert.match(await skin.text(),/^body\[data-ui-skin="frontier"\]/m);
  for(const path of ['/kaykit-operative.glb','/kaykit-elite.glb','/delta-operator.glb']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.equal(asset.headers.get('content-type'),'model/gltf-binary');const data=Buffer.from(await asset.arrayBuffer());assert.equal(data.toString('ascii',0,4),'glTF');assert.equal(data.readUInt32LE(4),2);assert.equal(data.readUInt32LE(8),data.length);const doc=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));assert.ok(doc.skins.length);if(path==='/delta-operator.glb'){assert.ok(doc.nodes.some(x=>x.name==='LeftHand'));assert.ok(doc.nodes.some(x=>x.name==='Spine'));assert.equal(doc.animations,undefined);assert.ok(data.length<3_000_000);}else{assert.ok(doc.nodes.some(x=>x.name==='handslot.r'));assert.ok(doc.animations.some(x=>x.name==='2H_Ranged_Reload'));}}
  const base=`http://127.0.0.1:${port}`,unauth=new WebSocket(url);const [err]=await once(unauth,'error');assert.match(err.message,/401/);
@@ -853,7 +853,7 @@ test('投掷弹道预测与服务器实际落点一致，并预测反弹与落�
  const fireP=predictThrow(r.world,r.m,r.destroyed,{x:16,y:1.2,z:20},{x:0,y:-6,z:-8},4,'fire',NADES[1]);assert.ok(fireP.hit,'燃烧弹碰物即炸');assert.equal(fireP.bounces,0);assert.equal(fireP.radius,NADES[1].radius);
 });
 
-test('Frontier 资产契约：三把武器、投掷物、拾取物、危险区、20 种材质与 39 枚图标',()=>{
+test('Frontier 资产契约：三把武器、投掷物、拾取物、危险区、24 种材质与 39 枚图标',()=>{
  const kit=frontierActorWeapons();
  assert.deepEqual(kit.muzzles,[[0,.10,-.34],[0,.02,-.85],[0,.05,-.97]]);
  assert.equal(kit.models.length,3);
@@ -879,9 +879,9 @@ test('Frontier 资产契约：三把武器、投掷物、拾取物、危险区�
  }
  assert.equal(installFrontierIcons(),null,'Node 无 document 时 installFrontierIcons 降级返回 null');
  assert.equal(frontierIcon('pistol'),null,'Node 无 document 时 frontierIcon 降级返回 null');
- const kinds=['wall','foundation','deck','pillar','steel','cart','crate','sand','rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror'];
+ const kinds=['wall','foundation','deck','pillar','steel','cart','crate','sand','rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror','barrier','slit','container','grate'];
  const mats=frontierMaterials({colors:[0x43494b,0x8c5b40,0xe4864d,0xffbe86,0x5b4648]});
- assert.equal(Object.keys(mats).length,20);
+ assert.equal(Object.keys(mats).length,24);
  assert.deepEqual(Object.keys(mats),kinds);
  for(const kind of kinds){assert.ok(mats[kind].isMeshStandardMaterial,`${kind} 应为标准材质`);assert.equal(mats[kind].vertexColors,true,`${kind} 应开启顶点色`);}
  const pick=frontierPickup('health');
@@ -900,20 +900,20 @@ test('HUD 皮肤与图标静态接入：样式顺序、body 皮肤、真实 symb
  const css=html.indexOf('<link rel="stylesheet" href="./style.css">'),skin=html.indexOf('<link rel="stylesheet" href="./frontier-hud.css">');
  assert.ok(css>=0&&skin>css,'frontier-hud.css 必须在 style.css 之后');
  assert.match(html,/<body data-ui-skin="frontier">/);
- assert.match(html,/src="\.\/client\.mjs\?v=2026\.12\.20\.2400"/);
+ assert.match(html,/src="\.\/client\.mjs\?v=2026\.12\.20\.2450"/);
  const icons=[...html.matchAll(/<svg data-icon="([^"]+)"[^>]*><use href="#fi-([^"]+)"><\/use><\/svg>/g)];
  assert.ok(icons.length>=8,`静态图标节点数 ${icons.length}`);
  for(const [,id,target] of icons){assert.ok(FRONTIER_ICONS[id],`未知图标 ${id}`);assert.equal(id,target);}
  const keys=new Set(icons.map(m=>m[1]));
  for(const key of ['pistol','frag','fire','flash','health','armor','ammo','blue','red','precision'])assert.ok(keys.has(key),`静态装饰缺少 ${key}`);
  const client=await readFile(new URL('./client.mjs',import.meta.url),'utf8');
- assert.match(html,/30 个战区/,'index.html 应标注 30 个战区');
- assert.match(html,/150 个精英目标/,'index.html 应标注 150 个精英目标');
+ assert.match(html,/50 个战区/,'index.html 应标注 50 个战区');
+ assert.match(html,/250 个精英目标/,'index.html 应标注 250 个精英目标');
  assert.doesNotMatch(client,/五战区|五个战区/,'client.mjs 不得残留旧 5 关硬编码文案');
- assert.equal(STAGES.length,30,'章节列表应与 30 关数据一致');
+ assert.equal(STAGES.length,50,'章节列表应与 50 关数据一致');
  const chapter=client.split('\n').find(l=>l.includes('const Chapter='));
  assert.ok(chapter,'client.mjs 应生成章节列表');
- assert.match(chapter,/STAGES\.entries\(\)/,'章节列表按 STAGES.entries() 遍历 30 关');
+ assert.match(chapter,/STAGES\.entries\(\)/,'章节列表按 STAGES.entries() 遍历 50 关');
  assert.match(chapter,/String\(i\+1\)\.padStart\(2,'0'\)/,'章节序号补零到两位');
  assert.match(chapter,/Chapter\.append\(e\)/,'每关生成一个章节节点');
 });
@@ -991,7 +991,7 @@ test('GM 窗口静态接入：双击 fps 入口、关卡下拉与 gmStage 命令
  assert.match(client,/fpsEl\.addEventListener\('pointerup'/);assert.match(client,/act\('gmStage',n\)/);assert.match(client,/function openGM/);
  assert.match(css,/\.fps\{[^}]*pointer-events:auto/);assert.match(css,/\.fps::after/);
 });
-test('30 关动态文案：战区总数与精英目标数取自 STAGES，章节面板可滚动',async()=>{
+test('50 关动态文案：战区总数与精英目标数取自 STAGES，章节面板可滚动',async()=>{
  const client=await readFile(new URL('./client.mjs',import.meta.url),'utf8'),css=await readFile(new URL('./style.css',import.meta.url),'utf8');
  const line=needle=>{const found=client.split('\n').find(l=>l.includes(needle));assert.ok(found,`client.mjs 缺少 ${needle} 代码行`);return found;};
  const missionIndex=line("set('missionIndex'"),finishKicker=line("set('finishKicker'");
@@ -1027,4 +1027,57 @@ test('换关卡渲染资源释放与服务端白名单静态契约（仅静态�
  const whitelist=server.split('\n')[10];
  assert.ok(whitelist?.includes("files.set(`/${name}`"),'server.mjs:11 应为模块白名单注册行');
  for(const name of NEW_MODULES)assert.ok(whitelist.includes(`'${name}'`),`server.mjs:11 白名单缺少 ${name}`);
+});
+
+test('50 关新掩体元素库契约：4 种新 kind 覆盖、镂空与可破坏语义、轮廓多样且不污染楼梯计数',()=>{
+ const NEW_KINDS=['barrier','slit','container','grate'];
+ const worlds=STAGES.map((_,i)=>makeWorld(i));
+ const byStage=Object.fromEntries(NEW_KINDS.map(k=>[k,worlds.map(w=>w.parts.filter(b=>b.kind===k))]));
+ for(const k of NEW_KINDS){
+  const stages=byStage[k].filter(a=>a.length>0).length;
+  assert.ok(stages>=10,`${k} 应在 50 关中至少 10 个不同关卡出现，实际 ${stages}`);
+ }
+ const parts=NEW_KINDS.flatMap(k=>byStage[k].flat());
+ assert.ok(parts.length>300,`4 个新 kind 总部件数应超过 300，实际 ${parts.length}`);
+ assert.ok(parts.filter(b=>b.kind==='grate').every(b=>b.solid===false),'grate 镂空网面 solid===false，对射线透明');
+ assert.ok(parts.filter(b=>b.kind!=='grate').every(b=>b.solid!==false),'barrier/slit/container 均应为实心部件');
+ const breakable=parts.filter(b=>b.hp!=null);
+ assert.ok(breakable.length>0,'应存在带 hp 的可破坏新掩体');
+ assert.ok(breakable.every(b=>b.hp>=60&&b.hp<=120&&b.solid===true),'带 hp 的新掩体 hp 应在 60..120 且 solid===true');
+ // 楼梯 16/32 计数与共面检查只认 kind=step && w=3.2 和 kind=rail && w=.28，新 kind 不得复刻该尺寸特征。
+ assert.ok(parts.every(b=>b.kind!=='step'&&b.kind!=='rail'),'新 kind 名不得污染 step/rail 计数');
+ assert.ok(parts.every(b=>Math.abs(b.w-3.2)>1e-9&&Math.abs(b.w-.28)>1e-9&&Math.abs(b.d-.625)>1e-9),'新 kind 不应带楼梯踏板/护栏尺寸特征');
+ const sigs=new Set(parts.map(b=>[b.kind,Math.round(b.w*10),Math.round(b.h*10),Math.round(b.d*10)].join('|')));
+ assert.ok(sigs.size>=12,`4 个新 kind 应有至少 12 种可区分尺寸轮廓，实际 ${sigs.size}`);
+ // 50 关几何签名互不相同、49 个 topo.key 互不相同复用「49 关蓝图宏观结构差异」断言，不重复造冗余断言。
+});
+
+test('50 关远景差异化：clamp 上限到 49 且全部 decor kind 落在 24 种材质表内',()=>{
+ const dims={hx:36,hz:36,levels:2};
+ const sig=parts=>parts.map(p=>[p.kind,p.x,p.y,p.z,p.w,p.h,p.d].map(v=>typeof v==='number'?v.toFixed(6):v).join('|')).sort().join('#');
+ const last=frontierDecorParts(49,dims),mid=frontierDecorParts(29,dims);
+ assert.notEqual(sig(last),sig(mid),'第 50 关远景部件签名应区别于第 30 关，证明 clamp 上限已到 49');
+ const mats=frontierMaterials({colors:[0x43494b,0x8c5b40,0xe4864d,0xffbe86,0x5b4648]});
+ assert.equal(Object.keys(mats).length,24);
+ for(const p of [...last,...mid])assert.ok(Object.hasOwn(mats,p.kind),`decor kind ${p.kind} 不在 24 种材质表内`);
+});
+
+test('50 关蓝图丰富性：场地/形状/层数/主题/尺寸与房屋、道路、室内主楼分布',()=>{
+ const bps=BLUEPRINTS.slice(1,BLUEPRINT_COUNT+1);
+ assert.equal(bps.length,49,'应恰好 49 个蓝图');
+ const of=k=>new Set(bps.map(b=>b[k]));
+ assert.ok(of('site').size>=4,`site 应至少 4 种，实际 ${of('site').size}`);
+ assert.ok(of('shape').size>=5,`shape 应至少 5 种，实际 ${of('shape').size}`);
+ assert.ok(of('levels').size>=3,`levels 应至少 3 档，实际 ${of('levels').size}`);
+ assert.ok(of('theme').size>=5,`theme 应至少 5 种，实际 ${of('theme').size}`);
+ const fields=new Set(bps.map(b=>b.hx+':'+b.hz));
+ assert.ok(fields.size>=30,`hx:hz 应至少 30 种组合，实际 ${fields.size}`);
+ const houses=bps.filter(b=>Array.isArray(b.houses)&&b.houses.length>0).length;
+ assert.ok(houses>=10,`至少 10 关 houses 非空，实际 ${houses}`);
+ const roads=bps.filter(b=>b.road!=null&&(!Array.isArray(b.road)||b.road.length>0)).length;
+ assert.ok(roads>=5,`至少 5 关 road 非空，实际 ${roads}`);
+ const indoor=bps.filter(b=>b.site==='indoor');
+ const withMain=indoor.filter(b=>b.main&&typeof b.main==='object').length;
+ assert.ok(withMain>=5,`至少 5 关 indoor 有 main，实际 ${withMain}`);
+ assert.ok(indoor.every(b=>Array.isArray(b.houses)&&b.houses.length===0),'indoor 蓝图的 houses 必须全为空');
 });

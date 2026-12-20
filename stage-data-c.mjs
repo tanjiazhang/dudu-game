@@ -137,6 +137,6 @@ export const STAGES_C=[
    ['裂域工兵','demolish','标记并炸碎掩体，能拆标记'],
    ['王座静默','silence','封住冲刺和滑铲的技能区']
   ],
-  template:'fortress-arena',variant:0,zone:'forge',mat:'metal',mechanic:'core',final:true
+  template:'fortress-arena',variant:0,zone:'forge',mat:'metal',mechanic:'core',final:false
  }
 ];

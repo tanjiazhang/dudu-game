@@ -1,11 +1,13 @@
-// 29 关结构蓝图总表与只读校验：只 import 三个纯数据模块，顶层不依赖 DOM/window。
-// 第 1 关沿用 legacy 骨架，故 BLUEPRINTS[0] 固定为 null，1..29 依次对应 A/B/C 三组。
+// 49 关结构蓝图总表与只读校验：只 import 五个纯数据模块，顶层不依赖 DOM/window。
+// 第 1 关沿用 legacy 骨架，故 BLUEPRINTS[0] 固定为 null，1..49 依次对应 A/B/C/D/E 五组。
 import {BLUEPRINTS_A} from './blueprints-a.mjs';
 import {BLUEPRINTS_B} from './blueprints-b.mjs';
 import {BLUEPRINTS_C} from './blueprints-c.mjs';
+import {BLUEPRINTS_D} from './blueprints-d.mjs';
+import {BLUEPRINTS_E} from './blueprints-e.mjs';
 
-export const BLUEPRINT_COUNT=29;
-const ENTRIES=[...BLUEPRINTS_A,...BLUEPRINTS_B,...BLUEPRINTS_C];
+export const BLUEPRINT_COUNT=49;
+const ENTRIES=[...BLUEPRINTS_A,...BLUEPRINTS_B,...BLUEPRINTS_C,...BLUEPRINTS_D,...BLUEPRINTS_E];
 export const BLUEPRINTS=[null,...Array.from({length:BLUEPRINT_COUNT},(_,i)=>ENTRIES[i]??null)];
 export function blueprintOf(index){return BLUEPRINTS[index]??null;}
 
@@ -50,7 +52,7 @@ export function validateBlueprints(){
  const errors=[];
  const tag=(i,key)=>`#${i}[${typeof key==='string'&&key?key:'?'}]`;
  const fail=(i,key,msg)=>errors.push(`${tag(i,key)} ${msg}`);
- if(BLUEPRINTS.length!==30)errors.push(`BLUEPRINTS 长度应为 30，实际 ${BLUEPRINTS.length}`);
+ if(BLUEPRINTS.length!==BLUEPRINT_COUNT+1)errors.push(`BLUEPRINTS 长度应为 ${BLUEPRINT_COUNT+1}，实际 ${BLUEPRINTS.length}`);
  if(BLUEPRINTS[0]!==null)errors.push('BLUEPRINTS[0] 必须为 null（第 1 关 legacy 骨架）');
  const keys=new Map();
  for(let i=1;i<=BLUEPRINT_COUNT;i++){

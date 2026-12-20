@@ -232,6 +232,6 @@ body.touch .throwInfo span{font-size:9px}
 body.touch .throwInfo small{font-size:9px}
 [data-touch=cancel]{bottom:calc(var(--eb) + var(--fd) + 48px*var(--ts,1));left:calc(10px*var(--ts,1) + var(--sl) + 3*(var(--sd) + var(--gap)));border-color:rgba(255,150,130,.5);color:#ffd0c6}
 .tbtn[data-touch=cancel].on{opacity:1;border-color:var(--amber);color:var(--amber);background:rgba(255,201,146,.18)}
-/* 三十关章节列表：容器限高并独立滚动，避免 30 行溢出大厅布局；触屏响应式规则不改这两条滚动属性 */
+/* 五十关章节列表：容器限高并独立滚动，避免 50 行溢出大厅布局；触屏响应式规则不改这两条滚动属性 */
 .operation{max-height:calc(72*var(--lh1));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #chapters{max-height:min(46vh,360px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:4px}

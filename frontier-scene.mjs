@@ -4,7 +4,7 @@
 // 青蓝发光 0x82dbff / 0x8ce6e8 / 0x97e4d2、琥珀警示 0xffc477。
 //
 // 兼容契约（对应 render.mjs）：
-// - frontierMaterials(cfg) 返回与 render.mjs:31-35 materials(cfg) 完全一致的 20 个 key，
+// - frontierMaterials(cfg) 返回与 render.mjs:31-35 materials(cfg) 完全一致的 24 个 key，
 //   值为 THREE.Material；geometry(parts) 合批写出 color 属性，故全部 vertexColors:true。
 // - setWorld 第 195 行会 dispose this.mats 里每个材质的 map 与材质自身，材质不共享给别处。
 // - 顶层不访问 document/window；canvas 创建放在 makeTexture 内并用 typeof document 守卫，
@@ -25,7 +25,8 @@ const P=Object.freeze({shell:0xd3dbe4,shellDim:0x9fb0bd,shellDark:0x384453,joint
  glow:0x82dbff,teal:0x8ce6e8,mint:0x97e4d2,amber:0xffc477});
 const DEFAULT_COLORS=[0x43494b,0x8c5b40,0xe4864d,0xffbe86,0x5b4648];
 const KINDS=Object.freeze(['wall','foundation','deck','pillar','steel','cart','crate','sand',
- 'rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror']);
+ 'rail','trim','mark','belt','pipe','step','light','water','lava','beam','panel','mirror',
+ 'barrier','slit','container','grate']);
 
 // 分辨率：结构密集的承重/箱体/显示/指示类用 256，次要部件用 128。
 // roughness / metalness 落在人物素质的 .43-.64 / .27-.37 区间，发光与流体类为例外。
@@ -39,7 +40,9 @@ const SPEC=Object.freeze({
  pipe:{size:256,rough:.50,metal:.35},step:{size:128,rough:.55,metal:.32},
  light:{size:128,rough:.41,metal:.10},water:{size:128,rough:.42,metal:.30},
  lava:{size:128,rough:.58,metal:.27},beam:{size:128,rough:.44,metal:.18},
- panel:{size:256,rough:.43,metal:.34},mirror:{size:128,rough:.43,metal:.37}
+ panel:{size:256,rough:.43,metal:.34},mirror:{size:128,rough:.43,metal:.37},
+ barrier:{size:256,rough:.62,metal:.32},slit:{size:256,rough:.50,metal:.45},
+ container:{size:256,rough:.66,metal:.36},grate:{size:256,rough:.44,metal:.62}
 });
 
 // ---------------- 生命周期 ----------------
@@ -94,6 +97,8 @@ function baseMod(kind,x,y,u,v,S,rnd){
   case 'mirror':return .88+.22*Math.abs(Math.sin(u*TAU*2+v*TAU*3));
   case 'panel':return .70+.10*Math.sin(v*TAU*32);
   case 'crate':case 'wall':case 'pillar':case 'pipe':return .96+.06*Math.sin(u*TAU*2);
+  // 4 种新部件统一用低频板面起伏，避免窄面斜视角下与 PATTERN 的密线叠加出摩尔纹。
+  case 'barrier':case 'slit':case 'container':case 'grate':return .95+.06*Math.abs(Math.sin(u*TAU*2)*Math.sin(v*TAU*2));
   default:return 1;
  }
 }
@@ -156,7 +161,7 @@ const ARROW=(c,x,y,w,h,col)=>{
  c.fillStyle=col;c.beginPath();c.moveTo(x,y);c.lineTo(x+w,y+h*.5);c.lineTo(x,y+h);c.lineTo(x+w*.34,y+h*.5);c.closePath();c.fill();
 };
 
-// ---------------- 20 种 kind 的分层结构图案 ----------------
+// ---------------- 24 种 kind 的分层结构图案 ----------------
 // E 提供 shell / dark / glow / teal / mint / warn 等颜色与随机数。
 const PATTERN={};
 
@@ -433,6 +438,74 @@ PATTERN.mirror=(c,S,E)=>{
  TEXT(c,'R-'+Math.round(S/64),S*.10,S*.92,S*.075,rgba(E.mint,.62));
 };
 
+// barrier：折线矮墙链装甲横板、贯穿琥珀警示带、上下铆钉带、分段缝与编号。
+PATTERN.barrier=(c,S,E)=>{
+ CH(c,3,3,S-6,S-6,S*.06,rgba(mul(E.rgb,.94),1),rgba(E.dark,.86),2.5);
+ for(let k=1;k<3;k++){const y=k*S/3;L(c,0,y,S,y,rgba(E.dark,.72),2);L(c,0,y+2,S,y+2,rgba(E.shell,.18),1);}
+ HAZARD(c,6,S*.43,S-12,S*.15,E,S/16);
+ F(c,6,S*.43-3,S-12,2,rgba(E.glow,.45));F(c,6,S*.43+S*.15+1,S-12,2,rgba(E.glow,.32));
+ for(const y of [S*.14,S*.86]){
+  F(c,0,y-5,S,10,rgba(E.dark,.70));F(c,0,y-4,S,2,rgba(E.shell,.24));
+  for(let k=0;k<8;k++)BOLT(c,S*(k+.5)/8,y,2.6,E);
+ }
+ VENTS(c,S*.08,S*.60,S*.22,S*.10,3,E);
+ TEXT(c,'BR-0'+Math.round(S/64),S*.10,S*.34,S*.065,rgba(E.mint,.82));
+};
+
+// slit：深色射击孔格 + 青蓝发光边框 + 孔缘铆钉 + 刻度与编号。
+PATTERN.slit=(c,S,E)=>{
+ F(c,0,0,S,S,rgba(E.lo,.48));
+ CH(c,4,4,S-8,S-8,S*.07,rgba(mul(E.rgb,.90),1),rgba(E.glow,.60),3);
+ CH(c,10,10,S-20,S-20,S*.06,null,rgba(E.teal,.38),1.5);
+ const g=S/2;
+ for(let j=0;j<2;j++)for(let i=0;i<2;i++){
+  const x=i*g,y=j*g;
+  CH(c,x+16,y+S*.20,g-32,S*.24,S*.05,rgba(E.dark,.92),rgba(E.teal,.55),2);
+  F(c,x+22,y+S*.26,g-44,S*.04,rgba(E.glow,.24));
+  for(const bx of [x+20,x+g-20])BOLT(c,bx,y+S*.32,2.2,E);
+ }
+ GLOW(c,S*.06,S*.47,S*.88,S*.06,E.glow,E.teal);
+ for(let x=0;x<S;x+=S/16)F(c,x,S*.92,S/32,2,rgba(E.warn,.45));
+ TEXT(c,'SLIT-04',S*.10,S*.16,S*.055,rgba(E.mint,.70));
+};
+
+// container：集装箱大面板竖向分缝 + 上下环箍铆钉 + 编号条 + 状态块与警示带。
+PATTERN.container=(c,S,E)=>{
+ CH(c,3,3,S-6,S-6,S*.05,rgba(mul(E.rgb,.96),1),rgba(E.dark,.88),3);
+ const n=6,g=S/n;
+ for(let k=0;k<n;k++){
+  const x=k*g;
+  F(c,x+2,6,g-4,S-12,rgba(mul(E.rgb,.92+(k%2)*.10),1));
+  F(c,x,6,2,S-12,rgba(E.dark,.78));F(c,x+3,6,1,S-12,rgba(E.shell,.20));
+ }
+ for(const y of [S*.10,S*.90]){
+  F(c,0,y-4,S,8,rgba(E.dark,.74));F(c,0,y-3,S,2,rgba(E.shell,.22));
+  for(let k=0;k<6;k++)BOLT(c,S*(k+.5)/6,y,2.4,E);
+ }
+ F(c,S*.08,S*.60,S*.84,S*.14,rgba(E.dark,.80));
+ F(c,S*.08,S*.60,S*.84,2,rgba(E.glow,.48));
+ TEXT(c,'CTN-24',S*.12,S*.70,S*.085,rgba(E.mint,.92));
+ for(let k=0;k<4;k++)F(c,S*.70+k*S*.055,S*.24,S*.032,S*.05,rgba(k%2?E.warn:E.teal,.65));
+ HAZARD(c,6,S*.80,S-12,S*.06,E,S/20);
+};
+
+// grate：45 度双向密线交织成菱形镂空网面 + 双层网格高光 + 青蓝边框铆钉。
+PATTERN.grate=(c,S,E)=>{
+ const step=S/16;
+ F(c,0,0,S,S,rgba(E.dark,.55));
+ c.save();c.beginPath();c.rect(0,0,S,S);c.clip();
+ for(let k=-S;k<S*2;k+=step){
+  L(c,k,0,k+S,S,rgba(E.dark,.86),Math.max(1.5,S*.012));
+  L(c,k,0,k-S,S,rgba(E.dark,.86),Math.max(1.5,S*.012));
+ }
+ c.restore();
+ GRID(c,0,0,S,S,step*2,rgba(E.shell,.16),1);
+ GRID(c,0,0,S,S,S/4,rgba(E.glow,.22),1.5);
+ CH(c,4,4,S-8,S-8,S*.05,null,rgba(E.teal,.42),3);
+ for(const [x,y] of [[10,10],[S-10,10],[10,S-10],[S-10,S-10]])BOLT(c,x,y,2.4,E);
+ F(c,0,S*.5-1,S,2,rgba(E.warn,.30));
+};
+
 // detail：frontierCrateDetail 用的中性机械细节贴图（铆钉 / 刻线 / 渐晕），由顶点色上色。
 PATTERN.detail=(c,S,E)=>{
  F(c,0,0,S,S,rgba(WHITE,.92));
@@ -483,7 +556,9 @@ function baseColors(C){
   pipe:mixHex(0x4a6470,sky,.14),step:mixHex(0x536471,stone,.16),
   light:mixHex(P.glow,hot,.28),water:mixHex(0x3c969f,sky,.35),
   lava:mixHex(0xf86c2e,warm,.22),beam:mixHex(0x9062d7,sky,.30),
-  panel:mixHex(0x233747,sky,.18),mirror:mixHex(0x8fa9bd,sky,.22)
+  panel:mixHex(0x233747,sky,.18),mirror:mixHex(0x8fa9bd,sky,.22),
+  barrier:mixHex(P.shellDark,wall,.24),slit:mixHex(P.joint,sky,.30),
+  container:mixHex(P.shellDim,warm,.26),grate:mixHex(P.teal,stone,.62)
  };
 }
 export function frontierMaterials(cfg={}){
@@ -537,13 +612,13 @@ function mergeBoxes(boxes){
 
 // ---------------- 可选：远景装饰 ----------------
 // 返回 render.mjs:208 的 decor(kind,x,y,z,w,h,d) 可直接合批的 parts 数组。
-// 只使用 20 种 kind 名，保证 this.mats[name] 存在；坐标在 world 边界之外，纯视觉、不参与碰撞。
+// 只使用 KINDS 内的材质 kind 名，保证 this.mats[name] 存在；坐标在 world 边界之外，纯视觉、不参与碰撞。
 export function frontierDecorParts(stage=0,dims=null){
- // 30 关远景：s 同时影响剪影高度、剪影/发光面/立管 kind 分布与横向节奏；仍只用 20 种材质 kind，
+ // 50 关远景：s 同时影响剪影高度、剪影/发光面/立管 kind 分布与横向节奏；仍只使用 KINDS 内的材质 kind，
  // 坐标始终在 world 边界之外，返回纯装饰 parts，不写入 collisionIndex。
  // dims={hx,hz,levels} 由 render.mjs 依 world.topo 传入；缺省回退旧 24/26/3，全部比例为 1（第 1 关逐字段一致）。
  // x/z 按半尺寸外推到 ±(hx+10..hx+24)/±(hz+8..hz+24)，y 基准按 levels 缩放。
- const s=Number.isFinite(stage)?clamp(Math.round(stage),0,29):0,out=[];
+ const s=Number.isFinite(stage)?clamp(Math.round(stage),0,49):0,out=[];
  const hx=dims?.hx??24,hz=dims?.hz??26,levels=dims?.levels??3;
  const kx=(hx+22)/46,kx2=(hx+8)/32,kz=(hz+8)/34,ky=levels/3,baseY=4*ky;
  const phase=s%5,band=Math.floor(s/5);

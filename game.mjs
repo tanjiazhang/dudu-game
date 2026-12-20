@@ -1,12 +1,12 @@
 import {makeWorld,makeDuelWorld,duelMapId,STAGES,STAGE_COUNT,FINAL_STAGE,WEAPONS,NADES,STANCES,BUBBLE,clamp,floorOf,aim,rayWorld,rayBox,partActive,partPosition,fits,locomotion,support,playerHit} from './world.mjs';
 const TAU=2*Math.PI;
-// 最终关由 30 关元数据决定；前 5 关的旧 boss 重试路径仍由 r.boss 语义保证。
+// 最终关由 50 关元数据决定；前 5 关的旧 boss 重试路径仍由 r.boss 语义保证。
 const isFinal=n=>n===FINAL_STAGE||!!STAGES[n]?.final;
 const eliteTotal=n=>STAGES[n]?.elites?.length??5;
 const mechanicOf=n=>STAGES[n]?.mechanic??'none';
-// 难度饱和曲线：n<5 时逐点等于原线性值，之后每关只加 0.25 并在 n=16 后封顶，
-// 让 30 关的血量/伤害/攻速/速度保持有限正值。
-const tier=n=>n<5?n:4+Math.min(n-4,12)*.25;
+// 难度饱和曲线（三段式）：前 5 关逐点等于原线性值；第 6-30 关每关加 .25 并在 n=16 饱和到 7；
+// 第 31-50 关每关加 .04 并在 n=49 饱和到 7.8，让 50 关的血量/伤害/攻速/速度保持有限正值。
+const tier=n=>n<5?n:n<=29?4+Math.min(n-4,12)*.25:7+Math.min(n-29,20)*.04;
 // 拓扑回退：topo 缺省（第 1 关/单挑）时逐项等于旧 3 层 48×52 场地常量，比例系数为 1。
 const topoOf=r=>{const t=r.world?.topo??null,floorH=t?.floorH??4,levels=t?.levels??3,hx=t?.hx??24,hz=t?.hz??26;
  const floors=Array.isArray(t?.floors)&&t.floors.length?t.floors:Array.from({length:levels},(_,i)=>i*floorH);
@@ -404,7 +404,7 @@ function applyHazards(r,active){
   }
  }
 }
-// 机关环境伤害：前 5 关逐点保留原硬编码判定；第 6-30 关按 STAGES[stage].mechanic
+// 机关环境伤害：前 5 关逐点保留原硬编码判定；第 6-50 关按 STAGES[stage].mechanic
 // 与世界中实际的 lava/beam 装饰件（含 whenOn/whenOff 显隐）判定，使新机关真正生效。
 function environmentDamage(r,p,mech){
  // 地面判定带宽与中层高度都由 topo.floorH 推导（旧场地 floorH=4 时分别等于 .9 与 4），不按 stage 索引写死层数。
