@@ -6,7 +6,14 @@ export const STAGES = [
  {name:'零点核心',sub:'深层反应堆 / 供电与泄压',goal:'在上层切供电调整挡板，去下层泄压击破核心。',colors:[0x3b4456,0x4e527d,0x78a6ff,0xc7e8ff,0x433f66],floors:['泄压室','环廊','控制台'],console:'挡板供电控制',style:'core',elites:[['重力牧者','gravity','投放可摧毁的引力锚'],['门锁猎手','lock','暂锁一侧楼梯，另一侧常开'],['棱甲双生','twin','两具身体交替受护盾保护'],['裂相工兵','demolish','标记并炸碎掩体，能拆标记'],['零序守卫','latch','使正在操作面板的人短时停手']]}
 ];
 export const STANCES={stand:1.73,crouch:1.08,prone:.56,slide:.73};
-export const WEAPONS=[{name:'哨兵手枪',short:'手枪',mag:14,stock:84,damage:32,delay:.23,reload:1.05,range:36,speed:22},{name:'长夜狙击',short:'狙击',mag:5,stock:28,damage:112,delay:1.0,reload:1.7,range:68,speed:34},{name:'断齿短刃',short:'刀',mag:0,stock:0,damage:53,delay:.48,reload:0,range:2.6}];
+export const WEAPONS=[{name:'哨兵手枪',short:'手枪',mag:14,stock:84,damage:32,delay:.10,reload:1.05,range:36,speed:60},{name:'长夜狙击',short:'狙击',mag:5,stock:28,damage:40,delay:1.0,reload:1.7,range:68,speed:80},{name:'断齿短刃',short:'刀',mag:0,stock:0,damage:30,delay:.48,reload:0,range:2.6}];
+export const BUBBLE={speed:9,radius:.36};
+const duelGoal='先击倒对手 10 次获胜；阵亡 3 秒后重生并获得 2 秒无敌。';
+export const DUEL_MAP={name:'沙城对决',sub:'单挑专用地图 / 三路交火',goal:duelGoal,route:'西侧长道、中央中路和东侧短道相连，南北出生点对称。',colors:[0x6b573d,0x8c6d49,0xe0a45c,0xffd596,0x3a2e24],floors:['沙城地面','沙城地面','沙城地面'],console:'',style:'duel',elites:[]};
+export const DEFAULT_DUEL_MAP='relay';
+export const DUEL_MAPS=Object.freeze({relay:{name:'星环中继站',sub:'环轨通信站 / 中继大厅与检修廊',goal:duelGoal,route:'从两端气闸进入中继大厅，沿中央环阵两侧通行；外侧设观测廊和检修廊，南北掩体按 180° 对称布置。',colors:[0x606b77,0x626b7a,0x8ce6e8,0xffedd5,0x12192b],floors:['环站甲板','环站甲板','环站甲板'],console:'',style:'relay',elites:[]},sand:DUEL_MAP});
+export function duelMapId(id){return typeof id==='string'&&Object.hasOwn(DUEL_MAPS,id)?id:DEFAULT_DUEL_MAP;}
+export function mapKey(state){return state.mode==='duel'?duelMapId(state.duelMap??'sand'):state.stage;}
 export const TEAMS={blue:{name:'苍蓝队',mark:'◆',color:0x66d9ff},red:{name:'赤红队',mark:'▲',color:0xff785e},monster:{name:'异化体',mark:'✷',color:0xffb868}};
 export const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const SLIDE={time:1.05,length:5,cost:15};
@@ -33,6 +40,9 @@ export function makeWorld(index){
   const z=s.start-(j+.5)*.625,h=(j+1)*.25;add(s.x,s.y+h/2,z,s.w,h,.637,'step',{solid:false});
   const railH=h+1.05;add(s.x-s.w/2+.12,s.y+railH/2,z,.24,railH,.66,'rail');add(s.x+s.w/2-.12,s.y+railH/2,z,.24,railH,.66,'rail');
  }
+  // 顶部踏板：楼梯最高一级到楼板洞边界之间补一块同高板面，填平视觉缝隙（不参与碰撞，通行仍由 support 的连续斜坡判定）
+  const topEdge=s.start-15.5*.625-.637/2, holeEnd=s.end-.55, gapZ=(topEdge+holeEnd)/2, gapD=topEdge-holeEnd+.02;
+  add(s.x,s.y+4-.19,gapZ,s.w,.38,gapD,'deck',{solid:false});
   add(s.x-1.8,s.y+4.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});add(s.x+1.8,s.y+4.24,(s.start+s.end)/2,.13,.48,10.4,'trim',{solid:false});
  }
  for(const x of [-24.4,24.4])for(let f=0;f<3;f++){
@@ -103,6 +113,89 @@ export function makeWorld(index){
  for(const [x,f,z] of [[1,0,21],[-5,0,20],[11,1,16],[-11,1,-16],[7,2,16],[-6,2,-13]])items.push({x,y:f*4,z});
  const spawn={x:0,y:0,z:22};exits.push({x:0,y:8,z:-22});return {index,cfg,parts,stairs,pads,items,patrols,spawn,exits,...collisionIndex(parts)};
 }
+const DUEL_ROWS=[
+'########################',
+'#......................#',
+'#..CC..............CC..#',
+'#......................#',
+'#..########..########..#',
+'#..##....##..##....##..#',
+'#..##....##..##....##..#',
+'#........##..##........#',
+'#........##..##........#',
+'#..##....##..##....##..#',
+'#..#####........#####..#',
+'#...............#####..#',
+'#...............#####..#',
+'#..#####...............#',
+'#..#####...............#',
+'#..#####........#####..#',
+'#..##....##..##....##..#',
+'#........##..##........#',
+'#........##..##........#',
+'#..##....##..##....##..#',
+'#..##....##..##....##..#',
+'#..########..########..#',
+'#......................#',
+'#..CC..............CC..#',
+'#......................#',
+'########################'];
+export function makeDuelWorld(id){
+ return duelMapId(id)==='relay'?makeRelayWorld():makeSandWorld();
+}
+function makeSandWorld(){
+ const parts=[],stairs=[],items=[],pads=[],exits=[],patrols=[];
+ const put=(id,x,y,z,w,h,d,kind,opts={})=>{const b={id,x,y,z,w,h,d,kind,solid:true,...opts};parts.push(b);return b;};
+ const add=(x,y,z,w,h,d,k,opts)=>put(`b${parts.length}`,x,y,z,w,h,d,k,opts);
+ add(0,-.19,0,48,.38,52,'foundation');
+ for(const x of [-24.4,24.4])add(x,2.4,0,.8,4.8,53.6,'wall');
+ for(const z of [-26.4,26.4])add(0,2.4,z,49.6,4.8,.8,'wall');
+ const cx=c=>-23+2*c,cz=r=>-25+2*r;
+ for(let r=1;r<25;r++){
+  const row=DUEL_ROWS[r];let c=1;
+  while(c<23){
+   if(row[c]==='#'){
+    let e=c;while(e<23&&row[e]==='#')e++;
+    add((cx(c)+cx(e-1))/2,1.85,cz(r),(e-c)*2,3.7,2,'wall');c=e;
+   }else if(row[c]==='C'){add(cx(c),.68,cz(r),1.72,1.36,1.72,'crate');c++;}
+   else c++;
+  }
+ }
+ const crate=(x,z,w=1.8,d=1.8,h=1.45,y=0)=>add(x,y+h/2,z,w,h,d,'crate');
+ const stack=(x,z)=>{crate(x,z,2,2,1.45);add(x,1.825,z,1.9,.75,1.9,'crate');};
+ crate(-1.0,-12,1.8,1.8);crate(1.0,-7.5,1.6,1.6,1.35);
+ crate(-4.6,.6,2.2,2.2,1.5);crate(4.6,-2.2,2.2,2.2,1.5);stack(-2.6,3.6);stack(3.2,-4.2);
+ crate(-5.9,4.3,1.7,1.7,1.35);crate(5.9,3.4,1.7,1.7,1.35);
+ crate(-21.0,-9,1.8,2.6);crate(-19.0,4,1.8,2.6);crate(-21.2,14,1.7,1.7,1.35);crate(-19.2,-16,1.7,1.7,1.35);
+ crate(21.0,9,1.8,2.6);crate(19.0,-4,1.8,2.6);crate(21.2,-15,1.7,1.7,1.35);crate(19.2,15,1.7,1.7,1.35);
+ crate(-10.2,-11,1.8,1.8);crate(-8.2,-7.6,1.6,1.6,1.35);crate(-10.2,12.8,1.8,1.8);crate(-8.2,9.2,1.6,1.6,1.35);
+ crate(10.2,-11,1.8,1.8);crate(8.2,-7.6,1.6,1.6,1.35);crate(10.2,12.8,1.8,1.8);crate(8.2,9.2,1.6,1.6,1.35);
+ crate(-8.2,20.4,2,2,1.5);crate(8.2,-20.4,2,2,1.5);crate(8.2,20.4,1.6,1.6,1.35);crate(-8.2,-20.4,1.6,1.6,1.35);
+ for(const z of [-16,-8,8,16])add(0,.012,z,.72,.024,3.2,'mark',{solid:false});
+ for(const [x,z] of [[-11,-5.2],[11,-5.2],[-11,5.2],[11,5.2]])add(x,3.56,z,.34,.24,.34,'light',{solid:false});
+ for(const z of [-20,-10,10,20])for(const x of [-17,17])add(x,.012,z,1.9,.024,.3,'trim',{solid:false});
+ return {index:-1,duel:true,cfg:DUEL_MAP,parts,stairs,pads,items,patrols,spawn:{x:0,y:0,z:22},exits,...collisionIndex(parts)};
+}
+function makeRelayWorld(){
+ const parts=[],stairs=[],items=[],pads=[],exits=[],patrols=[];
+ const add=(x,y,z,w,h,d,kind,art)=>parts.push({id:`relay-${parts.length}`,x,y,z,w,h,d,kind,solid:true,...(art?{art}:{})});
+ const room=(x,z,w,d,h,kind='panel',art='module')=>add(x,h/2,z,w,h,d,kind,art);
+ add(0,-.19,0,48,.38,52,'foundation');
+ for(const s of [-1,1]){
+  add(s*24.4,3.60,0,.8,7.2,53.6,'wall','gallery');add(0,3.6,s*26.4,49.6,7.2,.8,'wall','endWall');
+  room(s*5.72,s*16.8,2.08,1.34,3.18,'panel','gatePost');
+  room(-s*5.72,s*16.8,2.08,1.34,3.18,'panel','gatePost');
+  add(0,4.60,s*16.8,9.38,.82,1.34,'panel','gateHeader');
+  add(s*20.98,3.75,s*21,5.81,.24,4.1,'panel','canopy');
+  add(-s*20.98,3.75,s*21,5.81,.24,4.1,'panel','canopy');
+  for(const [x,z,w,d,h,art] of [[2.4,13.2,2.24,1.44,1.14,'console'],[-6.85,6.55,2.46,4.60,2.68,'module'],[10.2,8.5,2.96,4.84,2.68,'module'],[-12.5,11.3,3.60,3.20,2.83,'module'],[14.35,1.0,2.84,4.40,1.36,'console'],[-12.4,1.95,2.45,4.41,2.43,'module'],[19.2,10.6,2.52,3.18,1.25,'console'],[-19.45,15.5,2.80,3.16,1.35,'console'],[12.55,19.4,3.42,1.4,1.15,'console'],[-9.4,19.0,2.52,1.48,1.15,'console'],[6.2,2.45,1.52,1.72,1.12,'console']]){
+   room(s*x,s*z,w,d,h,art==='console'?'steel':'panel',art);
+  }
+ }
+ room(0,0,7.12,5.6,.66,'steel','corePlinth');
+ add(0,1.39,0,5.45,1.48,4.2,'panel','coreBlock');
+ return {index:-1,duel:true,cfg:DUEL_MAPS.relay,parts,stairs,pads,items,patrols,spawn:{x:0,y:0,z:22},exits,...collisionIndex(parts)};
+}
 export function partPosition(b,m){
  if(b.move==='rail')return {x:m.railX??-8,z:m.on?b.z2:b.z};
  if(b.move==='cart')return {x:(m.carts?.[b.id]??b.baseX),z:b.z};return b;
@@ -167,4 +260,21 @@ export function locomotion(p,i,dt,world,m,destroyed){
  const next=p.y+p.vy*dt, below=support(world,m,destroyed,p.x,p.z,p.y+.001);
  if(p.vy<=0&&next<=below){if(land(below))return;}
  if(can(p.x,next,p.z,desired)){p.y=next;}else if(p.vy>0){p.vy=0;if(jumped)p.grounded=true;}else if(p.y-below<.4){land(below);}
+}
+export const HIT_PARTS=[
+ {name:'head',x:0,y:1.60,z:0,w:.48,h:.40,d:.40},
+ {name:'torso',x:0,y:1.03,z:0,w:.68,h:.62,d:.46},
+ {name:'armL',x:-.53,y:1.14,z:0,w:.30,h:.54,d:.34},
+ {name:'armR',x:.53,y:1.14,z:0,w:.30,h:.54,d:.34},
+ {name:'legL',x:-.16,y:.52,z:0,w:.36,h:1.04,d:.36},
+ {name:'legR',x:.16,y:.52,z:0,w:.36,h:1.04,d:.36}
+];
+export function playerPose(q){const st=q.stance??'stand';return {lean:st==='prone'?1.44:st==='slide'?.76:st==='crouch'?.28:0,rise:st==='prone'?.20:st==='slide'?.08:0,scaleY:st==='slide'?.57:st==='crouch'?.70:1};}
+export function playerHit(q,o,d,max=Infinity,pad=0){
+ const pose=playerPose(q),rx=o.x-q.x,ry=o.y-q.y-pose.rise,rz=o.z-q.z,yaw=q.yaw??0,cy=Math.cos(yaw),sy=Math.sin(yaw);
+ const ax=rx*cy-rz*sy,az=rx*sy+rz*cy,c=Math.cos(pose.lean),s=Math.sin(pose.lean);
+ const lo={x:ax,y:ry*c+az*s,z:-ry*s+az*c},ld={x:d.x*cy-d.z*sy,y:d.y*c+(d.x*sy+d.z*cy)*s,z:-d.y*s+(d.x*sy+d.z*cy)*c};
+ let best=max,part=null;
+ for(const b of HIT_PARTS){const t=rayBox(lo,ld,b.x,b.y*pose.scaleY,b.z,b.w+pad*2,b.h*pose.scaleY+pad*2,b.d+pad*2,best);if(t<best){best=t;part=b;}}
+ return part?{t:best,part}:null;
 }

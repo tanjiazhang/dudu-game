@@ -1,17 +1,88 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {mkdtemp,readFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {WebSocket} from 'ws';
-import {STAGES,makeWorld,locomotion,fits,rayWorld,partActive,WEAPONS} from './world.mjs';
-import {makeRoom,addPlayer,command,tick,startStage} from './game.mjs';
+import {Group,Vector3} from 'three';
+import {bindKayKitRig,builtCharacter,characterLod,firstPersonHands,resolveCharacterStyle} from './characters.mjs';
+import {createHumanoidRig,EQUIPMENT_MOTION,sampleCharacterMotion,VIEW_EQUIPMENT_MOTION} from './character-motion.mjs';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {STAGES,STANCES,DUEL_MAPS,duelMapId,mapKey,makeWorld,makeDuelWorld,locomotion,fits,rayWorld,partActive,WEAPONS,BUBBLE,aim} from './world.mjs';
+import {makeRoom,addPlayer,command,tick,startStage,snapshot,DUEL} from './game.mjs';
 import {createGameServer} from './server.mjs';
 const step=1/60;
 const run=(r,s)=>{for(let i=0;i<Math.round(s*60);i++)tick(r,step);};
 const act=(r,p,a,v)=>command(r,p,{t:'act',a,v});
 const click=(r,p,a,v)=>{act(r,p,a,v);tick(r,step);};
 const move=(r,p,data)=>command(r,p,{t:'input',yaw:p.yaw,pitch:p.pitch,...data});
+const dirTo=(a,b)=>{const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,l=Math.hypot(x,y,z)||1;return {x:x/l,y:y/l,z:z/l};};
 function aimAt(p,q,y){let a=q.x-p.x,b=q.z-p.z;p.yaw=Math.atan2(-a,-b);p.pitch=Math.atan2(y-(p.y+1.62),Math.hypot(a,b));}
 function shot(r,p,q,y,dist=4){Object.assign(p,{x:q.x,y:q.y,z:q.z+dist,stance:'stand',grounded:true,wait:0,reload:0,weapon:1,immune:r.time+2});p.ammo[1]=5;aimAt(p,q,y);move(r,p,{fire:true});tick(r,step);move(r,p,{fire:false});run(r,.15+dist/34);}
+
+test('角色风格默认原创科幻，显式选择经典可保留，远景和第一人称各档可区分',()=>{
+ assert.equal(resolveCharacterStyle(undefined),'frontier');assert.equal(resolveCharacterStyle('unknown'),'frontier');
+ assert.equal(resolveCharacterStyle('classic',false),'frontier');assert.equal(resolveCharacterStyle('classic',true),'classic');
+ for(const style of ['voxel','imported','frontier'])assert.equal(resolveCharacterStyle(style,false),style);
+ const elite={kind:'shield',elite:true};assert.equal(characterLod('classic',elite,0),null);
+ const lods=['voxel','imported','frontier'].map(style=>characterLod(style,elite,0));
+ assert.deepEqual(lods.map(o=>o.name),['character-lod-voxel','character-lod-imported','character-lod-frontier']);
+ for(const lod of lods){assert.equal(lod.children.length,2);assert.ok(lod.children.every(mesh=>mesh.isMesh&&!mesh.isSkinnedMesh&&!mesh.castShadow));}
+ assert.notEqual(lods[0].children[0].geometry.attributes.position.count,lods[2].children[0].geometry.attributes.position.count);
+ const h=firstPersonHands('imported','blue',0);assert.equal(h.root.name,'view-hands-imported');h.dispose();
+});
+
+const motionInput={dt:1/60,t:1,phase:.2,gait:.4,strength:.5,wind:0,stagger:0,pitch:.17,wid:0,kick:0,swing:0,dir:1,reload:0,rp:0};
+const point=(node)=>node.getWorldPosition(new Vector3());
+const vec=a=>new Vector3().fromArray(a);
+function gripChecks(rig,root,arms,pose){
+ const gear=new Group(),profile=EQUIPMENT_MOTION[pose.wid];rig.apply(pose,gear);
+ assert.ok(gear.localToWorld(vec(profile.main)).distanceTo(point(rig.mount))<1e-5);
+ assert.ok(point(rig.mount).distanceTo(root.localToWorld(rig.targets.main.clone()))<.10);
+ if(!profile.support)return;
+ const home=point(arms[0].slot);assert.ok(home.distanceTo(gear.localToWorld(vec(profile.support)))<.052);
+ rig.apply({...pose,reload:1,rp:.39},gear);const pull=point(arms[0].slot);assert.ok(pull.distanceTo(home)>.075);
+ rig.apply({...pose,reload:1,rp:.75},gear);assert.ok(point(arms[0].slot).distanceTo(gear.localToWorld(vec(profile.service)))<.08);
+ rig.apply(pose,gear);assert.ok(home.distanceTo(point(arms[0].slot))<1e-5);
+}
+
+test('角色骨架：两种美术网格复用同一动作，肩臂比例、手指和握持挂点通过校验',()=>{
+ for(const style of ['voxel','frontier']){
+  const a=builtCharacter(style,{kind:'ally',ally:true,team:'blue'},0),parent=new Group();parent.add(a.root);parent.scale.set(1,.70,1);a.root.position.set(3,2,-4);a.root.rotation.y=.8;
+  assert.deepEqual(a.rig.capabilities.fingers,[5,5]);assert.ok(Math.abs(a.arms[1].upper.position.x)<.34);assert.ok(a.arms[1].lower.position.length()>.30);
+  for(const wid of [0,1,2])gripChecks(a.rig,a.root,a.arms,{...motionInput,wid});
+  const sword=new Group(),index=a.arms[1].fingers[0].segments[0],ring=a.arms[1].fingers[2].segments[0];a.pose(motionInput,sword);const rest=index.quaternion.clone(),fixed=ring.quaternion.clone();
+  a.pose({...motionInput,kick:1},sword);assert.ok(rest.angleTo(index.quaternion)>.34);assert.ok(fixed.angleTo(ring.quaternion)<1e-6);a.dispose();
+  for(const [stage,map] of STAGES.entries())for(const [,kind] of map.elites){const enemy=builtCharacter(style,{kind,elite:true},stage);const m=enemy.pose({...motionInput,wid:-1,wind:.8,stagger:.5},null);assert.match(m.action,/^cast:/);assert.ok(enemy.glow.emissiveIntensity>1);enemy.dispose();}
+ }
+});
+
+test('第一人称复用动作采样：松手、接触、移出、装回、归位，主手不漂移',()=>{
+ for(const style of ['voxel','frontier'])for(const wid of [0,1]){
+  const h=firstPersonHands(style,'red',wid),carrier=new Group(),profile=VIEW_EQUIPMENT_MOTION[wid];carrier.add(h.root);
+  const base={...motionInput,view:true,wid},evaluate=p=>{const motion=sampleCharacterMotion(p);carrier.position.copy(motion.carrier);carrier.quaternion.copy(motion.carrierQ);h.update(motion,carrier);assert.ok(point(h.anchors[0]).distanceTo(carrier.localToWorld(vec(profile.main)))<1e-6);return motion;};
+  evaluate(base);const before=point(h.anchors[1]),finger=h.fingerSets[1][0].segments[0].node,hold=finger.quaternion.clone();
+  const release=evaluate({...base,reload:1,rp:.13});assert.ok(release.curl[0]<.05);assert.ok(hold.angleTo(finger.quaternion)>.5);
+  evaluate({...base,reload:1,rp:.39});assert.ok(h.prop.visible);
+  evaluate({...base,reload:1,rp:.75});assert.ok(point(h.anchors[1]).distanceTo(carrier.localToWorld(vec(profile.service)))<1e-6);
+  evaluate(base);assert.ok(!h.prop.visible);assert.ok(before.distanceTo(point(h.anchors[1]))<1e-6);h.dispose();
+ }
+ const swing1=sampleCharacterMotion({...motionInput,wid:2,swing:.83}),swing2=sampleCharacterMotion({...motionInput,wid:2,swing:.61});assert.ok(swing1.carrier.distanceTo(swing2.carrier)>.30);assert.ok(swing1.carrierQ.angleTo(swing2.carrierQ)>1);
+});
+
+test('现成 KayKit 及缺关节模型由同一动作层驱动，不伪造指节',async()=>{
+ const image=globalThis.createImageBitmap,self=globalThis.self;globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:1,height:1});
+ try{for(const f of ['kaykit-operative.glb','kaykit-elite.glb']){
+  const data=await readFile(new URL(f,import.meta.url)),asset=await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),''),root=new Group();
+  root.add(asset.scene);asset.scene.rotation.y=Math.PI;asset.scene.scale.setScalar(.80);const {rig,arms}=bindKayKitRig(root,asset.scene,1.73);
+  assert.deepEqual(rig.capabilities.fingers,[0,0]);assert.deepEqual(rig.capabilities.elbow,[true,true]);assert.deepEqual(rig.capabilities.legs,[true,true]);
+  for(const wid of [0,1])gripChecks(rig,root,arms,{...motionInput,wid});
+ }}finally{if(image===undefined)delete globalThis.createImageBitmap;else globalThis.createImageBitmap=image;if(self===undefined)delete globalThis.self;else globalThis.self=self;}
+ const root=new Group(),upper=new Group(),end=new Group();root.add(upper);upper.add(end);upper.position.set(.35,1.2,0);end.position.y=-.45;
+ const rig=createHumanoidRig(root,{arms:[null,{upper,end}]}),gear=new Group();assert.deepEqual(rig.capabilities.elbow,[false,false]);assert.equal(rig.capabilities.support,false);
+ for(const p of [{}, {low:true}, {slide:true}, {swing:.63,wid:2}, {reload:1,rp:.5}, {run:1}]){rig.apply({...motionInput,...p},gear);assert.ok(point(rig.mount).toArray().every(Number.isFinite));assert.equal(gear.parent,rig.mount);}
+});
 
 test('五关五层次递进、25 个不同精英技能，且每层楼梯上下可通过',()=>{
  assert.equal(STAGES.length,5);assert.equal(new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1]))).size,25);
@@ -53,7 +124,7 @@ test('低管道能恢复站姿，夹入实体可在暂停时脱困',()=>{
 });
 test('慢弹可被侧移躲过，同队无伤、敌队击倒计分并重生',()=>{
  const r=makeRoom('PVP'),p=addPlayer(r,'a','甲','blue'),friend=addPlayer(r,'b','乙','blue'),enemy=addPlayer(r,'c','丙','red');r.mob={};
- Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:-.06,weapon:0});Object.assign(friend,{x:16,y:0,z:21,immune:0});Object.assign(enemy,{x:16,y:0,z:16,immune:0,armor:0,health:12});
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:-.06,weapon:0});Object.assign(friend,{x:16,y:0,z:21,immune:0});Object.assign(enemy,{x:16,y:0,z:10,immune:0,armor:0,health:12});
  move(r,p,{fire:true});tick(r,step);move(r,p,{});assert.equal(enemy.health,12);assert.equal(Object.keys(r.bullets).length,1);
  for(let i=0;i<33;i++){move(r,enemy,{x:-1});tick(r,step);}assert.equal(enemy.health,12);assert.equal(friend.health,100);
  Object.assign(enemy,{x:16,y:0,z:16});move(r,enemy,{});move(r,p,{fire:true});tick(r,step);move(r,p,{});run(r,.50);assert.equal(enemy.dead,true);assert.equal(p.pvpKills,1);assert.equal(friend.health,100);run(r,5);assert.equal(enemy.dead,false);assert.ok(enemy.x>0);
@@ -67,7 +138,8 @@ test('怪物远程攻击也有飞行时间，并会被钢板挡住',()=>{
 test('红砂货站可用短刀切断缆绳，打开低闸通道',()=>{
  const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const cable=r.world.parts.find(b=>b.cable),door=r.world.parts.find(b=>b.id==='service-shutter');
  Object.assign(p,{x:cable.x,y:0,z:cable.z+2,pitch:-.24,yaw:0,weapon:0});move(r,p,{fire:true});tick(r,step);move(r,p,{fire:false});assert.equal(partActive(door,r.m,r.destroyed),true);
- Object.assign(p,{weapon:2,wait:0});move(r,p,{fire:true});tick(r,step);assert.equal(partActive(door,r.m,r.destroyed),false);assert.equal(r.destroyed[cable.id],1);
+ Object.assign(p,{weapon:2,wait:0});move(r,p,{fire:true});tick(r,step);assert.equal(partActive(door,r.m,r.destroyed),true,'刀伤害 30 一刀切不断 35 血缆绳');move(r,p,{fire:false});run(r,.5);
+ move(r,p,{fire:true});tick(r,step);assert.equal(partActive(door,r.m,r.destroyed),false);assert.equal(r.destroyed[cable.id],1);
 });
 
 test('三种初始装备、快速点射、换弹、血包、单人暂停与天赋',()=>{
@@ -102,6 +174,8 @@ test('真实 WebSocket：四人房、输入和机关双端同步、错误码与�
  const {server,rooms,wss}=createGameServer();server.listen(0,'127.0.0.1');await once(server,'listening');t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});const port=server.address().port;const url=`ws://127.0.0.1:${port}/room`;
  for(const path of ['/','/style.css','/world.mjs','/render.mjs','/client.mjs','/vendor/three.module.js','/vendor/three.core.js']){const res=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(res.status,200,path);await res.arrayBuffer();}
  assert.equal((await fetch(`http://127.0.0.1:${port}/package.json`)).status,404);
+ for(const path of ['/characters.mjs','/character-motion.mjs','/relay-scene.mjs','/vendor/three-addons/loaders/GLTFLoader.js','/vendor/three-addons/utils/BufferGeometryUtils.js','/vendor/three-addons/utils/SkeletonUtils.js']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.match(asset.headers.get('content-type'),/^text\/javascript/);await asset.arrayBuffer();}
+ for(const path of ['/kaykit-operative.glb','/kaykit-elite.glb']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.equal(asset.headers.get('content-type'),'model/gltf-binary');const data=Buffer.from(await asset.arrayBuffer());assert.equal(data.toString('ascii',0,4),'glTF');assert.equal(data.readUInt32LE(4),2);assert.equal(data.readUInt32LE(8),data.length);const doc=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));assert.ok(doc.skins.length);assert.ok(doc.nodes.some(x=>x.name==='handslot.r'));assert.ok(doc.animations.some(x=>x.name==='2H_Ranged_Reload'));}
  const base=`http://127.0.0.1:${port}`,unauth=new WebSocket(url);const [err]=await once(unauth,'error');assert.match(err.message,/401/);
  const cookie=await ticket(base,'先锋⚡');const info=await fetch(base+'/session',{headers:{cookie}});assert.deepEqual(await info.json(),{name:'先锋⚡'});
  const a=connect(url,cookie);await once(a.ws,'open');assert.match((await a.send({t:'create',team:'monster'},x=>x.t==='error')).text,/队/);
@@ -113,4 +187,308 @@ test('真实 WebSocket：四人房、输入和机关双端同步、错误码与�
  const rr=rooms.get(first.code),pp=rr.players[first.you],main=rr.world.pads.find(x=>x.type==='main');Object.assign(pp,{x:main.x,y:main.y,z:main.z+1});
  await a.send({t:'act',a:'use'},x=>x.t==='state'&&x.m.on);await b.wait(x=>x.t==='state'&&x.m.on);
  const c=connect(url,await ticket(base,'观察者'));await once(c.ws,'open');assert.match((await c.send({t:'join',team:'red',code:'INVALID'},x=>x.t==='error')).text,/未找到/);assert.match((await c.send({t:'join',team:'red',code:first.code},x=>x.t==='error')).text,/已满/);
+});
+
+test('单挑地图：与常规地图同尺寸、三路与侧室连通、对称出生点',()=>{
+ const w=makeDuelWorld('sand'),m={on:false},dead={};
+ assert.equal(w.duel,true);assert.equal(w.pads.length,0);
+ for(const [x,z] of [[0,22],[0,-22],[-20,0],[20,0],[0,0],[-12,-12],[12,-12],[-12,12],[12,12],[-19,-10],[19,10]]){
+  assert.equal(fits(w,m,dead,x,0,z,STANCES.stand),true,`可通行 ${x},${z}`);
+ }
+ assert.equal(fits(w,m,dead,-17,0,-21,1.73),false,'掩体箱应阻挡');
+ const q=[[0,22]],seen=new Set(['0,22']);
+ while(q.length){const [x,z]=q.shift();for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,nz=z+dz,k=`${nx},${nz}`;if(Math.abs(nx)>22||Math.abs(nz)>24||seen.has(k))continue;if(!fits(w,m,dead,nx,0,nz,STANCES.stand))continue;seen.add(k);q.push([nx,nz]);}}
+ assert.ok(seen.has('0,-22'),'南北出生点连通');
+ for(const p of [[-12,-12],[12,-12],[-12,12],[12,12],[-20,0],[20,0]])assert.ok(seen.has(p.join(',')),`区域连通 ${p}`);
+ const span=a=>{const s=a.solids;return [Math.max(...s.map(b=>b.x+b.w/2))-Math.min(...s.map(b=>b.x-b.w/2)),Math.max(...s.map(b=>b.z+b.d/2))-Math.min(...s.map(b=>b.z-b.d/2))]};
+ const a=span(w),b=span(makeWorld(0));assert.ok(Math.abs(a[0]-b[0])<.5&&Math.abs(a[1]-b[1])<.5,`尺寸一致 ${a} vs ${b}`);
+});
+
+test('星环中继站：南北出生对称、两侧独立绕行、实体和装饰分离，重赛保留地图',()=>{
+ const w=makeDuelWorld(),m={on:false},dead={};
+ assert.equal(w.cfg,DUEL_MAPS.relay);assert.notDeepEqual(w.parts,makeDuelWorld('sand').parts);
+ assert.equal(duelMapId('__proto__'),'relay');assert.equal(duelMapId(['relay']),'relay');
+ assert.equal(mapKey({mode:'duel'}),'sand');assert.equal(mapKey({mode:'coop',stage:2,duelMap:'relay'}),2);
+ for(const b of w.solids){assert.ok(w.solids.some(p=>p.x===-b.x&&p.z===-b.z&&p.y===b.y&&p.w===b.w&&p.h===b.h&&p.d===b.d),`非对称实体 ${b.id}`);}
+ for(const side of [-1,1]){
+  const q=[[0,22]],seen=new Set(['0,22']);
+  for(let i=0;i<q.length;i++){const [x,z]=q[i];for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,nz=z+dz,key=`${nx},${nz}`;if(nx*side<0||Math.abs(nx)>22||Math.abs(nz)>24||seen.has(key)||!fits(w,m,dead,nx,0,nz,STANCES.stand))continue;seen.add(key);q.push([nx,nz]);}}
+  assert.ok(seen.has('0,-22')&&seen.has(`${side*20},0`),`侧道 ${side} 连通`);
+ }
+ assert.equal(rayWorld(w,m,dead,{x:0,y:1.6,z:10},{x:0,y:0,z:-1},19).part?.kind,'panel');
+ assert.ok(w.solids.some(p=>p.art==='gateHeader'&&p.y-p.h/2>STANCES.stand));
+ assert.equal(rayWorld(w,m,dead,{x:0,y:1.6,z:22},{x:0,y:.15,z:-.99},20).part,null,'出生视角能看见中央环阵');
+ const room=makeRoom('RELAY',false,'duel'),p=addPlayer(room,'a','甲','blue'),q=addPlayer(room,'b','乙','red');
+ assert.deepEqual([p.z,q.z],[22,-22]);room.won=true;act(room,p,'new');
+ assert.equal(room.won,false);assert.equal(snapshot(room,p.id).duelMap,'relay');assert.equal(room.world.cfg,DUEL_MAPS.relay);
+ assert.equal(makeRoom('SAND',false,'duel','sand').world.cfg,DUEL_MAPS.sand);
+ assert.equal(makeRoom('UNKNOWN',false,'duel','unknown').world.cfg,DUEL_MAPS.relay);
+});
+
+test('单挑模式：阵亡 10 次判负、3 秒重生并带 2 秒无敌',()=>{
+ const r=makeRoom('DUEL',false,'duel'),p=addPlayer(r,'a','甲','blue'),e=addPlayer(r,'b','乙','red');
+ assert.equal(r.mode,'duel');assert.equal(Object.keys(r.mob).length,0);
+ assert.deepEqual([p.x,p.z,p.yaw],[0,22,0]);assert.deepEqual([e.x,e.z,e.yaw],[0,-22,Math.PI]);
+ assert.ok(e.immune-r.time>=1.9&&e.immune-r.time<=2.05,'开局带无敌');
+ const setup=(att,vic)=>{Object.assign(att,{x:0,y:0,z:10,yaw:0,pitch:0,weapon:1,wait:0,reload:0,immune:r.time+5,stance:'stand',grounded:true,dead:false,down:false,pvpRespawn:0});att.ammo[1]=5;
+  if(vic)Object.assign(vic,{x:0,y:0,z:7,armor:0,health:10,immune:0,dead:false,down:false,pvpRespawn:0});};
+ const shoot=att=>{move(r,att,{fire:true});tick(r,step);move(r,att,{fire:false});run(r,.2);};
+ setup(p,e);aimAt(p,e,0);shoot(p);
+ assert.equal(e.dead,true);assert.equal(e.deaths,1);assert.equal(p.pvpKills,1);
+ const remain=e.pvpRespawn-r.time;assert.ok(remain>2.7&&remain<=3.01,`3 秒后重生 remain=${remain}`);
+ run(r,remain+.08);assert.equal(e.dead,false);assert.equal(e.pvpRespawn,0);assert.ok(Math.abs(e.x)<.01&&Math.abs(e.z+22)<.01,'回到赤红队出生点');
+ assert.ok(e.immune-r.time>1.85&&e.immune-r.time<=2.01,'重生后 2 秒无敌');
+ assert.equal(p.dead,false);
+ // 无敌期间不受伤
+ Object.assign(e,{x:0,z:7,y:0,armor:0,health:100});setup(p,null);aimAt(p,e,0);shoot(p);assert.equal(e.health,100,'无敌期间不掉血');
+ e.immune=0;setup(p,null);aimAt(p,e,0);shoot(p);assert.ok(e.health<100,'无敌结束后正常受伤');
+ // 连续阵亡直到 10 次
+ run(r,3.05);assert.equal(e.dead,false);
+ for(let i=2;i<=10;i++){
+  setup(p,e);aimAt(p,e,0);shoot(p);assert.equal(e.deaths,i);
+  if(i<10){assert.equal(r.won,false);run(r,3.05);assert.equal(e.dead,false);}
+ }
+ assert.equal(r.won,true);assert.equal(r.duelWinner,'blue');assert.equal(e.dead,true);
+ act(r,p,'new');assert.equal(r.won,false);assert.equal(r.duelWinner,null);assert.equal(e.deaths,0);assert.equal(p.pvpKills,0);assert.equal(e.dead,false);
+});
+
+test('每 60 秒随机空投医疗包与护甲，落点合法且可拾取',()=>{
+ const r=makeRoom('DUEL',false,'duel'),p=addPlayer(r,'a','甲','blue'),e=addPlayer(r,'b','乙','red');
+ assert.equal(r.supplyAt,DUEL.supplyEvery);
+ run(r,59.5);assert.equal(Object.keys(r.drops).length,0);
+ run(r,.7);
+ const list=Object.values(r.drops);assert.equal(list.length,2);
+ assert.deepEqual(new Set(list.map(d=>d.kind)),new Set(['health','armor']));
+ for(const d of list){assert.equal(d.y,0);assert.equal(fits(r.world,r.m,r.destroyed,d.x,0,d.z,STANCES.stand,.5),true,`落点合法 ${d.x},${d.z}`);assert.ok(Math.hypot(d.x-0,d.z-22)>5&&Math.hypot(d.x-0,d.z+22)>5,'远离玩家');}
+ assert.ok(r.supplyAt>r.time+59&&r.supplyAt<=r.time+60.01);
+ const armor=list.find(d=>d.kind==='armor'),health=list.find(d=>d.kind==='health');
+ Object.assign(p,{x:armor.x,z:armor.z,armor:0});tick(r,step);assert.ok(p.armor>0,'拾取护甲补充');
+ const kit=p.kit;Object.assign(p,{x:health.x,z:health.z});tick(r,step);assert.equal(p.kit,kit+1,'拾取医疗包补充');
+ run(r,60.1);assert.equal(Object.values(r.drops).filter(d=>d.kind==='health').length>=1,true,'下一分钟继续刷新');
+});
+
+test('玩家子弹高速飞行，怪物弹丸改为较大的慢速泡泡',()=>{
+ assert.equal(WEAPONS[0].speed,60);assert.equal(WEAPONS[1].speed,80);
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const e=Object.values(r.mob).find(q=>q.kind==='grunt');r.mob={[e.id]:e};
+ Object.assign(e,{x:16,y:0,z:16,cast:step});Object.assign(p,{x:16,y:0,z:24,immune:0,armor:0});tick(r,step);
+ const bubble=Object.values(r.bullets)[0];
+ assert.equal(bubble.team,'monster');assert.equal(bubble.bubble,true);assert.equal(bubble.speed,BUBBLE.speed,'怪物弹丸改为慢速泡泡');
+ assert.equal(bubble.rad,BUBBLE.radius,'泡泡半径大于普通子弹');
+ assert.ok(BUBBLE.radius>0.1&&BUBBLE.speed<24,'泡泡应更大更慢');
+ const r2=makeRoom('PVP'),a=addPlayer(r2,'a','甲','blue'),b=addPlayer(r2,'b','乙','red');r2.mob={};
+ Object.assign(a,{x:16,y:0,z:24,yaw:0,pitch:0,weapon:0,wait:0,immune:r2.time+2});a.ammo[0]=14;Object.assign(b,{x:16,y:0,z:16,immune:0,armor:0,health:100});
+ aimAt(a,b,1);move(r2,a,{fire:true});tick(r2,step);move(r2,a,{fire:false});
+ assert.equal(Object.values(r2.bullets)[0].speed,60,'手枪弹丸 22 -> 60');
+ run(r2,.2);assert.ok(b.health<100||b.dead,'8 米内 0.2 秒命中');
+});
+test('怪物慢速泡泡可被玩家子弹打破，破碎成小气泡事件且子弹被消耗',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');r.mob={};r.bullets={};
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:0,stance:'stand',grounded:true,weapon:0,wait:0,reload:0,immune:r.time+5,armor:0,health:100,dead:false,down:false});
+ p.ammo[0]=14;
+ r.bullets.bub1={id:'bub1',x:16,y:1.2,z:20,d:{x:0,y:0,z:-1},range:28,speed:BUBBLE.speed,n:10,team:'monster',owner:'mob',w:0,born:r.time-1,bubble:true,rad:BUBBLE.radius};
+ aimAt(p,{x:16,z:20},1.2);move(r,p,{fire:true});tick(r,step);move(r,p,{fire:false});
+ assert.equal(Object.keys(r.bullets).length,2,'玩家子弹与泡泡同时存在');
+ run(r,.25);
+ assert.equal(r.bullets.bub1,undefined,'泡泡应被子弹打破消失');
+ const pops=r.ev.filter(e=>e.type==='pop');
+ assert.equal(pops.length,1,'泡泡只破碎一次');
+ assert.equal(pops[0].x,16);assert.ok(pops[0].z>18&&pops[0].z<=20.1,'破碎位置在泡泡处');assert.equal(pops[0].rad,BUBBLE.radius);
+ assert.equal(Object.values(r.bullets).filter(b=>b.team!=='monster').length,0,'打破泡泡的子弹被消耗');
+ // 未被打破的泡泡仍会缓慢命中玩家造成伤害
+ const r2=makeRoom('local',true),q=addPlayer(r2,'solo','先锋');r2.mob={};r2.bullets={};
+ Object.assign(q,{x:16,y:0,z:24,stance:'stand',immune:0,armor:0,health:100,dead:false,down:false});
+ r2.bullets.bub2={id:'bub2',x:16,y:1.6,z:22,d:{x:0,y:0,z:1},range:28,speed:BUBBLE.speed,n:10,team:'monster',owner:'mob',w:0,born:r2.time-1,bubble:true,rad:BUBBLE.radius};
+ run(r2,1);
+ assert.ok(q.health<100||q.dead||q.down,'慢速泡泡命中玩家仍会造成伤害');
+ assert.equal(r2.bullets.bub2,undefined,'泡泡命中后破碎消失');
+});
+
+test('子弹无重力：方向只由角色朝向决定，忽略客户端射线',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');r.mob={};r.bullets={};
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:.18,stance:'stand',grounded:true,weapon:0,wait:0,reload:0,immune:r.time+5});p.ammo[0]=14;
+ const origin=[16,3,24],raw=[0,.9,-.3],len=Math.hypot(...raw),bad=raw.map(v=>v/len);
+ command(r,p,{t:'input',yaw:0,pitch:.18,ray:[...origin,...bad],fire:true});tick(r,step);command(r,p,{t:'input',yaw:0,pitch:.18,fire:false,ray:[...origin,...bad]});
+ const b=Object.values(r.bullets)[0];assert.ok(b,'应生成子弹');
+ const eyeY=STANCES.stand-.11;
+ assert.ok(Math.abs(b.x-16)<1e-9&&Math.abs(b.y-eyeY)<1e-9&&Math.abs(b.z-24)<1e-9,'子弹从角色眼位出发，不超出身体范围');
+ const ed=aim(0,.18);
+ assert.ok(Math.abs(b.d.x-ed.x)<1e-9&&Math.abs(b.d.y-ed.y)<1e-9&&Math.abs(b.d.z-ed.z)<1e-9,'方向等于角色朝向，与客户端射线无关');
+ const ys=[b.y],zs=[b.z];
+ for(let i=0;i<4;i++){tick(r,step);const cur=Object.values(r.bullets)[0];if(!cur)break;ys.push(cur.y);zs.push(cur.z);}
+ assert.ok(ys.length>=3,'子弹应有连续飞行轨迹');
+ for(let i=1;i<ys.length;i++){const dy=ys[i]-ys[i-1],dz=zs[i]-zs[i-1];assert.ok(Math.abs(dy-dz*ed.y/ed.z)<1e-9,`第 ${i} 步垂直位移应完全由方向决定 dy=${dy} dz=${dz}`);}
+});
+
+test('射击只按角色朝向判定：客户端射线被忽略，相机偏移不影响命中',()=>{
+ const r=makeRoom('PVP'),p=addPlayer(r,'a','甲','blue'),q=addPlayer(r,'b','乙','red');r.mob={};r.bullets={};
+ const eyeY=STANCES.stand-.11,pitchHit=Math.atan2(1.03-eyeY,10);
+ const reset=()=>{Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:pitchHit,weapon:1,wait:0,reload:0,immune:r.time+5,stance:'stand',grounded:true,dead:false,down:false});p.ammo[1]=5;Object.assign(q,{x:16,y:0,z:14,armor:0,health:100,immune:0,dead:false,down:false,pvpRespawn:0});r.bullets={};};
+ const fire=(yaw,pitch,ray)=>{Object.assign(p,{yaw,pitch,wait:0,reload:0});command(r,p,{t:'input',yaw,pitch,ray,fire:true});tick(r,step);command(r,p,{t:'input',yaw,pitch,ray,fire:false});run(r,.4);return q.health;};
+ reset();assert.ok(fire(0,pitchHit,[17.15,2.72,23.2,-.9,-.1,-.42])<100,'第三人称相机射线偏离时，角色朝向命中');
+ reset();const cam=[17.15,2.72,23.2],tgt=[16,1.03,14],v=tgt.map((x,i)=>x-cam[i]),l=Math.hypot(...v);
+ assert.equal(fire(.35,0,[...cam,...v.map(x=>x/l)]),100,'角色朝向偏开时，即使相机射线对准目标也不命中');
+ reset();Object.assign(p,{yaw:0,pitch:0,wait:0,reload:0});p.ammo[1]=5;r.bullets={};
+ command(r,p,{t:'input',yaw:0,pitch:0,ray:[100,100,100,0,0,-1],fire:true});tick(r,step);command(r,p,{t:'input',yaw:0,pitch:0,fire:false});
+ const b=Object.values(r.bullets)[0];assert.ok(b&&Math.abs(b.x-16)<1e-9&&Math.abs(b.y-eyeY)<1e-9&&Math.abs(b.z-24)<1e-9,'异常/偏移射线不改变起点');
+ assert.ok(Math.abs(b.d.x)<1e-9&&Math.abs(b.d.y)<1e-9&&Math.abs(b.d.z+1)<1e-9,'方向仍为角色朝向');
+});
+
+test('真实 WebSocket：单挑房间模式、队伍与人数校验',async t=>{
+ const {server,rooms,wss}=createGameServer();server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});
+ const base=`http://127.0.0.1:${server.address().port}`,url=`ws://127.0.0.1:${server.address().port}/room`;
+ const a=connect(url,await ticket(base,'甲'));await once(a.ws,'open');
+ const first=await a.send({t:'create',team:'blue',mode:'duel',duelMap:'relay'},x=>x.t==='state');
+ assert.equal(first.mode,'duel');assert.equal(first.duelMap,'relay');assert.equal(first.players[0].deaths,0);assert.ok(first.supplyAt>0);assert.equal(rooms.get(first.code).world.cfg,DUEL_MAPS.relay);
+ const list=await fetch(base+'/rooms').then(r=>r.json());assert.equal(list.rooms.find(r=>r.code===first.code).duelMap,'relay');
+ const c=connect(url,await ticket(base,'丙'));await once(c.ws,'open');
+ assert.match((await c.send({t:'join',team:'blue',code:first.code},x=>x.t==='error')).text,/分属|苍蓝队|赤红队/);
+ const b=connect(url,await ticket(base,'乙'));await once(b.ws,'open');
+ const s=await b.send({t:'join',team:'red',code:first.code,duelMap:'sand'},x=>x.t==='state');assert.equal(s.mode,'duel');assert.equal(s.duelMap,'relay');assert.equal(s.players.length,2);
+ assert.equal((await a.wait(x=>x.t==='state'&&x.players.length===2)).duelMap,'relay');
+ assert.match((await c.send({t:'join',team:'red',code:first.code},x=>x.t==='error')).text,/已满/);
+ b.ws.close();await once(b.ws,'close');await a.wait(x=>x.t==='state'&&x.players.length===1);
+ const rejoin=connect(url,await ticket(base,'乙'));await once(rejoin.ws,'open');
+ assert.equal((await rejoin.send({t:'join',team:'red',code:first.code},x=>x.t==='state')).duelMap,'relay');
+});
+
+test('单挑模式：备弹无限，弹夹打空后需换弹，空投只刷新医疗包与护甲',()=>{
+ const r=makeRoom('DUEL',false,'duel'),p=addPlayer(r,'a','甲','blue'),e=addPlayer(r,'b','乙','red');
+ assert.equal(r.mode,'duel');assert.equal(r.world.items.length,0);
+ Object.assign(p,{x:0,y:0,z:22,yaw:0,pitch:0,stance:'stand',grounded:true,immune:r.time+5,weapon:0,wait:0,reload:0,dead:false,down:false,pvpRespawn:0});
+ aimAt(p,e,1);
+ // 清空备弹，仍应自动换弹且备弹不被消耗
+ Object.assign(p,{ammo:[2,5,0],stock:[0,0,0]});
+ move(r,p,{fire:true});
+ run(r,.6);move(r,p,{fire:false});
+ assert.equal(p.ammo[0],0,'两发打空弹夹');assert.ok(p.reload>0,'空弹夹自动换弹');assert.deepEqual(p.stock,[0,0,0],'换弹不消耗备弹');
+ run(r,1.1);
+ assert.equal(p.reload,0);assert.equal(p.ammo[0],14,'换弹完成弹夹回满');assert.deepEqual(p.stock,[0,0,0]);
+ // 持续开火多轮，不会因备弹耗尽而停火
+ r.ev=[];for(let i=0;i<480;i++){if(i%20===0)move(r,p,{fire:true});tick(r,step);}move(r,p,{fire:false});
+ const shots=r.ev.filter(x=>x.type==='shot'&&x.from===p.id).length;
+ assert.ok(shots>=24,`持续输出 ${shots} 发`);assert.deepEqual(p.stock,[0,0,0]);
+ // 多轮空投只有医疗包与护甲
+ for(let i=0;i<4;i++){run(r,60.05);}
+ const kinds=new Set(Object.values(r.drops).map(d=>d.kind));
+ assert.deepEqual([...kinds].sort(),['armor','health']);
+});
+
+test('房间列表接口：展示模式、人数、容量与可加入状态，并过滤已结束房间',async t=>{
+ const {server,rooms,wss}=createGameServer();server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});
+ const base=`http://127.0.0.1:${server.address().port}`,url=`ws://127.0.0.1:${server.address().port}/room`;
+ const list=async()=>{const res=await fetch(base+'/rooms');assert.equal(res.status,200);return (await res.json()).rooms;};
+ assert.deepEqual(await list(),[]);
+ const a=connect(url,await ticket(base,'房主'));await once(a.ws,'open');
+ const coop=await a.send({t:'create',team:'blue'},x=>x.t==='state');
+ const duelOwner=connect(url,await ticket(base,'单挑甲'));await once(duelOwner.ws,'open');
+ const duel=await duelOwner.send({t:'create',team:'red',mode:'duel'},x=>x.t==='state');
+ let all=await list();assert.equal(all.length,2);
+ const c=all.find(r=>r.code===coop.code),d=all.find(r=>r.code===duel.code);
+ assert.deepEqual(c,{code:coop.code,mode:'coop',stage:0,players:1,max:4,blue:1,red:0,paused:false,joinable:true});
+ assert.equal(d.mode,'duel');assert.equal(d.max,2);assert.equal(d.red,1);assert.equal(d.joinable,true);
+ for(let i=0;i<3;i++){const w=connect(url,await ticket(base,'队友'+i));await once(w.ws,'open');await w.send({t:'join',team:i%2?'red':'blue',code:coop.code},x=>x.t==='state');}
+ all=await list();const full=all.find(r=>r.code===coop.code);assert.equal(full.players,4);assert.equal(full.joinable,false);
+ assert.equal(all[all.length-1].code,coop.code,'已满房间排在可加入房间之后');
+ rooms.get(coop.code).won=true;all=await list();assert.equal(all.some(r=>r.code===coop.code),false,'已结束房间不再列出');
+ const bad=await fetch(base+'/rooms',{method:'POST'});assert.equal(bad.status,405);
+});
+
+test('手枪射速对标三角洲：持续开火间隔约 0.1 秒（600 发/分）',()=>{
+ assert.ok(Math.abs(WEAPONS[0].delay-.10)<1e-9,`手枪延迟 ${WEAPONS[0].delay}`);
+ for(const dt of [1/60,1/30]){
+  const r=makeRoom('rate',true),p=addPlayer(r,'solo','先锋');r.mob={};r.bullets={};
+  Object.assign(p,{weapon:0,wait:0,reload:0,stance:'stand',grounded:true,immune:r.time+5});p.ammo[0]=14;
+  const times=[];let last=0;
+  for(let i=0;i<Math.round(1.5/dt);i++){
+   command(r,p,{t:'input',yaw:0,pitch:0,fire:true});tick(r,dt);
+   const n=r.ev.filter(x=>x.type==='shot'&&x.from===p.id).length;
+   if(n>last){times.push(r.time);last=n;}
+  }
+  assert.ok(times.length>=14,`${Math.round(1/dt)}Hz 下 1.5 秒应打出至少 14 发，实际 ${times.length}`);
+  const gaps=times.slice(1).map((t,i)=>t-times[i]);
+  assert.ok(gaps.every(g=>Math.abs(g-.10)<.02),`间隔应约 0.1 秒，实际 ${gaps.slice(0,4).map(g=>g.toFixed(3)).join(',')}`);
+ }
+});
+
+test('房间空闲超时销毁：空房进入宽限期、按码重连可恢复、在线保留、超时清除',async t=>{
+ const {server,rooms,wss}=createGameServer({idleTTL:500,sweepInterval:60});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise(done=>server.close(done));});
+ const port=server.address().port,base=`http://127.0.0.1:${port}`,url=`ws://127.0.0.1:${port}/room`;
+ const a=connect(url,await ticket(base,'房主'));await once(a.ws,'open');
+ const created=await a.send({t:'create',team:'blue'},x=>x.t==='state');const code=created.code;
+ assert.equal(rooms.size,1);
+ a.ws.close();await once(a.ws,'close');await new Promise(r=>setTimeout(r,120));
+ assert.equal(rooms.size,1,'最后一人断开后房间应进入宽限期而非立即销毁');
+ assert.equal(rooms.get(code).emptySince>0,true,'应记录空房起始时间');
+ assert.deepEqual((await (await fetch(base+'/rooms')).json()).rooms,[],'空房不应出现在房间列表');
+ const b=connect(url,await ticket(base,'重连'));await once(b.ws,'open');
+ const back=await b.send({t:'join',code,team:'blue'},x=>x.t==='state');
+ assert.equal(back.code,code,'宽限期内按原房间码应能重连');assert.equal(rooms.get(code).emptySince,0,'重连后应清空空房计时');
+ await new Promise(r=>setTimeout(r,700));assert.equal(rooms.size,1,'有人在线时房间不应被销毁');
+ b.ws.close();await once(b.ws,'close');await new Promise(r=>setTimeout(r,750));
+ assert.equal(rooms.size,0,'无人在线超过超时后房间应被销毁');
+});
+
+test('第三人称视角不决定子弹起点，相机绕过掩体时子弹仍被掩体挡住',()=>{
+ const wall={id:'wall',x:1,y:1.25,z:-.2,w:1,h:2.5,d:1.6,solid:true},floor={id:'floor',x:0,y:-.5,z:0,w:48,h:1,d:52,solid:true};
+ const grid=new Map();for(let i=-5;i<=5;i++)for(let j=-5;j<=5;j++)grid.set(`${i}:${j}`,[wall,floor]);
+ const world={solids:[wall,floor],moving:[],grid,stairs:[],parts:[wall,floor]};
+ const r=makeRoom('cover',true,'duel');r.world=world;r.mob={};r.bullets={};r.haz={};r.blocks={};r.destroyed={};
+ const p=addPlayer(r,'a','甲','blue'),q=addPlayer(r,'b','乙','red');
+ Object.assign(p,{x:0,y:0,z:0,yaw:-Math.PI/2,pitch:0,weapon:0,stance:'stand',wait:0,reload:0,immune:r.time+5});p.ammo[0]=14;
+ Object.assign(q,{x:4,y:0,z:0,armor:0,health:100,immune:0,dead:false,down:false,pvpRespawn:0});
+ const cam=[-5.2,2.02,1.15],cd=dirTo({x:cam[0],y:cam[1],z:cam[2]},{x:25,y:STANCES.stand-.11,z:0});
+ command(r,p,{t:'input',yaw:-Math.PI/2,pitch:0,x:0,z:0,fire:true,ray:[...cam,cd.x,cd.y,cd.z]});tick(r,step);
+ const b=Object.values(r.bullets)[0];assert.ok(b,'子弹仍会生成');
+ assert.ok(Math.abs(b.x)<1e-9&&Math.abs(b.y-(STANCES.stand-.11))<1e-9&&Math.abs(b.z)<1e-9,'子弹起点在角色眼位，不跟随相机');
+ command(r,p,{t:'input',yaw:-Math.PI/2,pitch:0,x:0,z:0,fire:false,ray:[...cam,cd.x,cd.y,cd.z]});
+ for(let i=0;i<12;i++)tick(r,step);
+ assert.ok(r.ev.some(e=>e.type==='impact'&&Math.abs(e.x-.5)<.2),'子弹被墙挡住');
+ assert.ok(!r.ev.some(e=>e.type==='hurt'&&e.to===q.id),'墙后目标不受伤');
+});
+
+test('趴下目标按头、身、腿分部位命中，准心对准哪段身体就打中哪段',()=>{
+ const floor={id:'floor',x:0,y:-.5,z:0,w:48,h:1,d:52,solid:true};
+ const grid=new Map();for(let i=-5;i<=5;i++)for(let j=-5;j<=5;j++)grid.set(`${i}:${j}`,[floor]);
+ const world={solids:[floor],moving:[],grid,stairs:[],parts:[floor]};
+ const shoot=height=>{
+  const r=makeRoom('prone',true,'duel');r.world=world;r.mob={};r.bullets={};r.haz={};r.blocks={};r.destroyed={};
+  const p=addPlayer(r,'a','甲','blue'),q=addPlayer(r,'b','乙','red');
+  Object.assign(p,{x:0,y:0,z:10,yaw:0,pitch:0,weapon:0,stance:'stand',wait:0,reload:0,immune:r.time+5});p.ammo[0]=14;
+  Object.assign(q,{x:0,y:0,z:7,yaw:0,pitch:0,stance:'prone',armor:0,health:100,immune:0,dead:false,down:false,pvpRespawn:0});
+  command(r,q,{t:'input',yaw:0,pitch:0,prone:true,fire:false});tick(r,step);
+  const e={x:0,y:STANCES.stand-.11,z:10},point={x:0,y:.2+height*Math.cos(1.44),z:7+height*Math.sin(1.44)},d=dirTo(e,point);
+  const pitch=Math.atan2(point.y-e.y,e.z-point.z);
+  command(r,p,{t:'input',yaw:0,pitch,fire:true,ray:[e.x,e.y,e.z,d.x,d.y,d.z]});tick(r,step);
+  command(r,p,{t:'input',yaw:0,pitch,fire:false});
+  for(let i=0;i<20;i++){command(r,q,{t:'input',yaw:0,pitch:0,prone:true,fire:false});tick(r,step);}
+  return {health:q.health,hit:r.ev.find(x=>x.type==='hit'&&x.to===p.id)};
+ };
+ const head=shoot(1.60),torso=shoot(1.03),legs=shoot(.52);
+ for(const [name,res] of [['头',head],['躯干',torso],['腿',legs]])assert.ok(res.hit,`瞄准趴下${name}部应命中`);
+ assert.equal(head.hit.weak,true,'头部命中按弱点计');
+ assert.equal(legs.hit.weak,false,'腿部命中不按弱点计');
+ assert.ok(head.hit.z>torso.hit.z&&torso.hit.z>legs.hit.z,'命中点从头部到脚部依次靠近射手');
+});
+
+test('重启后登录态保持：同一密钥文件的旧 cookie 仍可用，密钥文件内容稳定',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'fpsgame-secret-')),file=join(dir,'secret');
+ const start=async()=>{const s=createGameServer({secretFile:file});s.server.listen(0,'127.0.0.1');await once(s.server,'listening');return s;};
+ const a=await start();const baseA=`http://127.0.0.1:${a.server.address().port}`;
+ const cookie=await ticket(baseA,'房主');
+ const before=(await (await fetch(baseA+'/session',{headers:{cookie}})).json()).name;
+ assert.equal(before,'房主');
+ const key1=await readFile(file);assert.ok(key1.length>=32,'密钥应持久化到文件');
+ a.server.close();await once(a.server,'close');
+ const b=await start();const baseB=`http://127.0.0.1:${b.server.address().port}`;
+ t.after(async()=>{for(const ws of b.wss.clients)ws.terminate();await new Promise(done=>b.server.close(done));});
+ const key2=await readFile(file);assert.deepEqual(key2,key1,'重启应复用同一密钥');
+ const after=(await (await fetch(baseB+'/session',{headers:{cookie}})).json()).name;
+ assert.equal(after,'房主','重启后旧 cookie 应仍有效');
+ const c=connect(`ws://127.0.0.1:${b.server.address().port}/room`,cookie);await once(c.ws,'open');
+ const room=await c.send({t:'create',team:'blue'},x=>x.t==='state');
+ assert.equal(room.code.length,6,'旧 cookie 应能直接建房');
 });
