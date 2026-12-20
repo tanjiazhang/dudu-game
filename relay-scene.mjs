@@ -37,6 +37,12 @@ export function buildRelayScene(root,world){
  }
  const B=(mat,...v)=>add(box,mat,...v),P=(mat,...v)=>add(cutPlate,mat,...v),H=(mat,...v)=>add(steepPlate,mat,...v);
  const frame=(geometry,material)=>{const object=new T.Mesh(geometry,material);root.add(object);return object;};
+ const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=64;
+ const shadowCtx=shadowCanvas.getContext('2d'),falloff=shadowCtx.createRadialGradient(32,32,8,32,32,32);
+ falloff.addColorStop(0,'rgba(12,16,24,.56)');falloff.addColorStop(.61,'rgba(12,16,24,.27)');falloff.addColorStop(1,'rgba(12,16,24,0)');
+ shadowCtx.fillStyle=falloff;shadowCtx.fillRect(0,0,64,64);
+ const shadowMap=new T.CanvasTexture(shadowCanvas),groundShade=flat(0xffffff,{map:shadowMap,transparent:true,depthWrite:false});own.push(shadowMap,groundShade);
+ const groundPlane=new T.PlaneGeometry();
  const sky=frame(new T.SphereGeometry(123,24,12),new T.ShaderMaterial({vertexShader:gradientVertex,fragmentShader:gradientFragment,side:T.BackSide,depthWrite:false,toneMapped:false}));own.push(sky.material);sky.renderOrder=-3;sky.name='relay-sky';
  const planet=frame(new T.SphereGeometry(18,32,16),new T.ShaderMaterial({vertexShader:gradientVertex,fragmentShader:planetFragment,toneMapped:false}));own.push(planet.material);planet.position.set(27,15,-77);planet.name='relay-planet';
  const orbit=frame(new T.RingGeometry(20,27,64),m.orbit);orbit.material.side=T.DoubleSide;orbit.position.copy(planet.position);orbit.rotation.set(1.32,.30,-.21);
@@ -66,6 +72,7 @@ export function buildRelayScene(root,world){
 
  for(const b of world.parts){
   const {art,x,y,z,w,h,d}=b;if(!art)continue;
+  if(['corePlinth','module','console','gatePost'].includes(art))add(groundPlane,groundShade,x,.039,z,w+.7,d+.75,1,-Math.PI/2);
   if(art==='corePlinth'){
    P(m.housing,x,y,z,w,h,d);B(m.rubber,x,.57,z,w*.87,.065,d*.87);
    for(const side of [-1,1]){
@@ -90,6 +97,12 @@ export function buildRelayScene(root,world){
     for(let k=0;k<3;k++)B(m.shadow,x+(k-1)*w*.18,y-h*.16,z+side*(d*.505+.055),w*.097,.059,.028);
     if(tall)B(m.warm,x,y+h*.33,z+side*d*.51,w*.77,.12,.048);
     else B(m.porcelain,x,y+h*.264,z+side*d*.506,w*.60,.058,.052);
+   }
+   for(const side of [-1,1]){
+    P(m.housing,x+side*w*.507,y-.03,z,d*.72,h*.64,.09,0,side*Math.PI/2);
+    B(m.bay,x+side*w*.532,y+.03,z,.065,h*.35,d*.61);
+    for(let k=-2;k<=2;k++)B(m.shadow,x+side*w*.549,y-h*.11,z+k*d*.095,.04,.045,d*.061);
+    if(tall)B(m.warm,x+side*w*.55,y+h*.25,z,.036,.115,d*.56);
    }
    if(!tall){P(m.housing,x,h-.02,z,w*.90,.106,d*.79);B(m.glass,x,h+.038,z,w*.56,.027,d*.46);}
   }else if(art==='gatePost'){
@@ -124,6 +137,14 @@ export function buildRelayScene(root,world){
     B(m.steel,x-side*.13,3.10,at-3.65,.72,6.22,.45);
     beam(m.housing,[x-side*.30,2.6,at+2.6],[x-side*.30,5.6,at+3.31],.30,.36);
     if(Math.abs(at)<22)B(m.white,x-side*.91,4.4,at,.094,.082,2.9);
+    if(side<0&&Math.abs(at)<20){
+     P(m.shadow,x+.39,4.40,at-.32,5.42,2.28,.27,0,Math.PI/2);
+     for(let fin=0;fin<5;fin++)B(m.housing,x+.59,3.68+fin*.35,at-.32,.17,.106,4.67);
+     B(m.amber,x+.69,5.29,at-.32,.049,.063,1.98);
+    }else if(side>0&&Math.abs(at)<20){
+     B(m.steel,x-.50,3.24,at-.32,.43,.18,5.35);
+     B(m.bay,x-.73,3.33,at-.32,.088,.072,4.72);
+    }
    }
   }
  }
@@ -171,6 +192,7 @@ export function buildRelayScene(root,world){
   placard(side*-6.85,1.54,side*8.94,a,1.48,.54,'S-03','COOLANT','#c39b6d');
   placard(side*23.55,2.01,side*10,-side*Math.PI/2,3.18,1.09,side>0?'E / 01':'W / 02',side>0?'OBSERVATION':'SERVICE','#c39b6d');
  }
+ groundPlane.dispose();
  for(const [material,list] of batches){
   const geometry=mergeGeometries(list);for(const g of list)g.dispose();geometry.computeBoundingSphere();const object=frame(geometry,material);object.receiveShadow=true;
  }

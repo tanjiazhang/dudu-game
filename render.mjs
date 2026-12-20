@@ -193,8 +193,8 @@ export class View{
   for(const b of batches.values()){const name=b[0].kind,a=new T.Mesh(geometry(b),this.mats[name]);a.castShadow=!['trim','light','mark','belt','step'].includes(name);a.receiveShadow=true;this.map.add(a);}
   }
   for(let f=0;f<3;f++)for(let side=0;side<2;side++){
-   const idx=f*2+side,l=this.lamps[idx];l.color.setHex(relay?(side?0x8bb8ff:0x56d2ee):side?cfg.colors[3]:i===0?0x74b7db:0x76afff);
-   if(relay)l.position.set(side?9:-9,3.05,(f-1)*13);else l.position.set(side?11:-11,f*4+2.76,side?-12:7);}
+   const idx=f*2+side,l=this.lamps[idx];l.color.setHex(relay?(side?0xa5cbf1:0xffddb5):side?cfg.colors[3]:i===0?0x74b7db:0x76afff);
+   if(relay)l.position.set(side?9:-9,3.45,(f-1)*13);else l.position.set(side?11:-11,f*4+2.76,side?-12:7);}
   for(const pad of this.world.pads){const g=new T.Group();g.position.set(pad.x,pad.y+.026,pad.z);const nm=pad.type==='exit'?blue:pad.type==='supply'?green:signal;const ring=new T.Mesh(ringGeo,nm);ring.scale.setScalar(.84);g.add(ring);addBox(g,0,1.23,0,.13,.25,.13,nm);this.map.add(g);}
   this.visualY=null;this.smoothed=null;this.recoil=0;this.lightFloor=-1;
  }
