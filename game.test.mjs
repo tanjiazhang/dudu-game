@@ -5,11 +5,11 @@ import {mkdtemp,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {WebSocket} from 'ws';
-import {Group,Vector3} from 'three';
-import {bindKayKitRig,builtCharacter,characterLod,firstPersonHands,resolveCharacterStyle} from './characters.mjs';
+import {BoxGeometry,Group,Mesh,MeshStandardMaterial,Vector3} from 'three';
+import {applyWeaponStyle,bindDeltaRig,bindKayKitRig,builtCharacter,characterLod,characterVisual,firstPersonHands,primeCharacterAssets,resolveCharacterStyle,weaponStyle} from './characters.mjs';
 import {createHumanoidRig,EQUIPMENT_MOTION,sampleCharacterMotion,VIEW_EQUIPMENT_MOTION} from './character-motion.mjs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {STAGES,STANCES,DUEL_MAPS,duelMapId,mapKey,makeWorld,makeDuelWorld,locomotion,fits,rayWorld,partActive,WEAPONS,BUBBLE,aim} from './world.mjs';
+import {STAGES,STANCES,COVER_HEIGHTS,COVER_TIERS,JUMP,DUEL_MAPS,duelMapId,mapKey,makeWorld,makeDuelWorld,locomotion,fits,rayWorld,partActive,WEAPONS,NADES,BUBBLE,aim,predictThrow,support} from './world.mjs';
 import {makeRoom,addPlayer,command,tick,startStage,snapshot,DUEL} from './game.mjs';
 import {createGameServer} from './server.mjs';
 const step=1/60;
@@ -24,13 +24,50 @@ function shot(r,p,q,y,dist=4){Object.assign(p,{x:q.x,y:q.y,z:q.z+dist,stance:'st
 test('角色风格默认原创科幻，显式选择经典可保留，远景和第一人称各档可区分',()=>{
  assert.equal(resolveCharacterStyle(undefined),'frontier');assert.equal(resolveCharacterStyle('unknown'),'frontier');
  assert.equal(resolveCharacterStyle('classic',false),'frontier');assert.equal(resolveCharacterStyle('classic',true),'classic');
- for(const style of ['voxel','imported','frontier'])assert.equal(resolveCharacterStyle(style,false),style);
+ for(const style of ['voxel','imported','frontier','delta'])assert.equal(resolveCharacterStyle(style,false),style);
  const elite={kind:'shield',elite:true};assert.equal(characterLod('classic',elite,0),null);
- const lods=['voxel','imported','frontier'].map(style=>characterLod(style,elite,0));
- assert.deepEqual(lods.map(o=>o.name),['character-lod-voxel','character-lod-imported','character-lod-frontier']);
+ const lods=['voxel','imported','frontier','delta'].map(style=>characterLod(style,elite,0));
+ assert.deepEqual(lods.map(o=>o.name),['character-lod-voxel','character-lod-imported','character-lod-frontier','character-lod-delta']);
  for(const lod of lods){assert.equal(lod.children.length,2);assert.ok(lod.children.every(mesh=>mesh.isMesh&&!mesh.isSkinnedMesh&&!mesh.castShadow));}
  assert.notEqual(lods[0].children[0].geometry.attributes.position.count,lods[2].children[0].geometry.attributes.position.count);
  const h=firstPersonHands('imported','blue',0);assert.equal(h.root.name,'view-hands-imported');h.dispose();
+ const d=firstPersonHands('delta','blue',0);assert.equal(d.root.name,'view-hands-delta');d.dispose();
+});
+
+test('五套风格各有独立武器外观，切换时第一人称、第三人称与投掷物同时生效',()=>{
+ const styles=['classic','voxel','imported','frontier','delta'],palettes=styles.map(weaponStyle);
+ assert.equal(new Set(palettes.map(p=>p.materials.frame.color.getHex())).size,styles.length);
+ assert.ok(new Set(palettes.map(p=>p.geometry)).size>=2);
+ assert.equal(weaponStyle('unknown'),weaponStyle('frontier'));
+ const g=new Group(),frame=new Mesh(new BoxGeometry(1,1,1),weaponStyle('classic').materials.frame);frame.userData.wpnRole='frame';g.add(frame);
+ const own=new Mesh(new BoxGeometry(1,1,1),new MeshStandardMaterial({color:0x7f9a6a,emissive:0x7f9a6a,emissiveIntensity:.55}));Object.assign(own.userData,{wpnRole:'edge',wpnOwn:true,wpnKind:true});g.add(own);
+ const untagged=new Mesh(new BoxGeometry(1,1,1),weaponStyle('classic').materials.grip);g.add(untagged);
+ for(const style of styles){
+  assert.equal(applyWeaponStyle(g,style),2);
+  assert.equal(frame.material,weaponStyle(style).materials.frame);assert.equal(frame.geometry,weaponStyle(style).geometry);
+  assert.equal(own.geometry,weaponStyle(style).geometry);assert.equal(own.material.color.getHex(),0x7f9a6a);
+  assert.equal(untagged.material,weaponStyle('classic').materials.grip);
+ }
+});
+
+test('每套风格覆盖全部关卡怪物：首领、爬行者、诱饵与 25 种精英都不回退到其它风格',async()=>{
+ const image=globalThis.createImageBitmap,self=globalThis.self;globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:1,height:1});
+ try{
+  const parse=async f=>{const data=await readFile(new URL(f,import.meta.url));return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');};
+  const [operative,elite,delta]=await Promise.all(['kaykit-operative.glb','kaykit-elite.glb','delta-operator.glb'].map(parse));
+  const {clone}=await import('three/addons/utils/SkeletonUtils.js');
+  primeCharacterAssets({operative,elite,delta,clone});
+  const kinds=['grunt','crawler','boss','cloneDecoy',...STAGES.flatMap(s=>s.elites.map(e=>e[1]))];
+  assert.equal(kinds.length,29);
+  for(const style of ['voxel','imported','frontier','delta'])for(const kind of kinds){
+   const e={kind,elite:!['grunt','crawler','boss','cloneDecoy'].includes(kind)},v=characterVisual(style,e,0);
+   assert.ok(v?.rig,`${style}/${kind} 缺少角色`);
+   assert.deepEqual(v.rig.capabilities.fingers,style==='imported'||style==='delta'?[0,0]:[5,5],`${style}/${kind} 回退到了别的风格`);
+   const m=v.pose({...motionInput,wid:-1,wind:.8},null);assert.match(m.action,/^cast:/);
+   const lod=characterLod(style,e,0);assert.equal(lod.name,`character-lod-${style}`);
+   v.dispose();
+  }
+ }finally{if(image===undefined)delete globalThis.createImageBitmap;else globalThis.createImageBitmap=image;if(self===undefined)delete globalThis.self;else globalThis.self=self;}
 });
 
 const motionInput={dt:1/60,t:1,phase:.2,gait:.4,strength:.5,wind:0,stagger:0,pitch:.17,wid:0,kick:0,swing:0,dir:1,reload:0,rp:0};
@@ -84,6 +121,18 @@ test('现成 KayKit 及缺关节模型由同一动作层驱动，不伪造指节
  for(const p of [{}, {low:true}, {slide:true}, {swing:.63,wid:2}, {reload:1,rp:.5}, {run:1}]){rig.apply({...motionInput,...p},gear);assert.ok(point(rig.mount).toArray().every(Number.isFinite));assert.equal(gear.parent,rig.mount);}
 });
 
+test('三角洲干员蒙皮骨架接入共享动作层，握持与挂点坐标成立',async()=>{
+ const image=globalThis.createImageBitmap,self=globalThis.self;globalThis.self=globalThis;globalThis.createImageBitmap=async()=>({width:1,height:1});
+ try{
+  const data=await readFile(new URL('delta-operator.glb',import.meta.url)),asset=await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),''),root=new Group();
+  root.add(asset.scene);asset.scene.rotation.y=Math.PI;asset.scene.scale.setScalar(1);
+  const {rig,arms}=bindDeltaRig(root,asset.scene,1.85);
+  assert.deepEqual(rig.capabilities.fingers,[0,0]);assert.deepEqual(rig.capabilities.elbow,[true,true]);assert.deepEqual(rig.capabilities.wrist,[true,true]);assert.deepEqual(rig.capabilities.legs,[true,true]);
+  assert.equal(arms[0].slot.name,'grip_LeftHand');assert.equal(arms[1].slot.name,'grip_RightHand');
+  for(const wid of [0,1])gripChecks(rig,root,arms,{...motionInput,wid});
+ }finally{if(image===undefined)delete globalThis.createImageBitmap;else globalThis.createImageBitmap=image;if(self===undefined)delete globalThis.self;else globalThis.self=self;}
+});
+
 test('五关五层次递进、25 个不同精英技能，且每层楼梯上下可通过',()=>{
  assert.equal(STAGES.length,5);assert.equal(new Set(STAGES.flatMap(s=>s.elites.map(e=>e[1]))).size,25);
  for(let i=0;i<5;i++){const w=makeWorld(i);assert.equal(w.patrols.length,5);
@@ -124,9 +173,9 @@ test('低管道能恢复站姿，夹入实体可在暂停时脱困',()=>{
 });
 test('慢弹可被侧移躲过，同队无伤、敌队击倒计分并重生',()=>{
  const r=makeRoom('PVP'),p=addPlayer(r,'a','甲','blue'),friend=addPlayer(r,'b','乙','blue'),enemy=addPlayer(r,'c','丙','red');r.mob={};
- Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:-.06,weapon:0});Object.assign(friend,{x:16,y:0,z:21,immune:0});Object.assign(enemy,{x:16,y:0,z:10,immune:0,armor:0,health:12});
- move(r,p,{fire:true});tick(r,step);move(r,p,{});assert.equal(enemy.health,12);assert.equal(Object.keys(r.bullets).length,1);
- for(let i=0;i<33;i++){move(r,enemy,{x:-1});tick(r,step);}assert.equal(enemy.health,12);assert.equal(friend.health,100);
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:-.06,weapon:0});Object.assign(friend,{x:16,y:0,z:21,immune:0});Object.assign(enemy,{x:16,y:0,z:10,immune:0,armor:0,health:10});
+ move(r,p,{fire:true});tick(r,step);move(r,p,{});assert.equal(enemy.health,10);assert.equal(Object.keys(r.bullets).length,1);
+ for(let i=0;i<33;i++){move(r,enemy,{x:-1});tick(r,step);}assert.equal(enemy.health,10);assert.equal(friend.health,100);
  Object.assign(enemy,{x:16,y:0,z:16});move(r,enemy,{});move(r,p,{fire:true});tick(r,step);move(r,p,{});run(r,.50);assert.equal(enemy.dead,true);assert.equal(p.pvpKills,1);assert.equal(friend.health,100);run(r,5);assert.equal(enemy.dead,false);assert.ok(enemy.x>0);
 });
 test('怪物远程攻击也有飞行时间，并会被钢板挡住',()=>{
@@ -175,7 +224,7 @@ test('真实 WebSocket：四人房、输入和机关双端同步、错误码与�
  for(const path of ['/','/style.css','/world.mjs','/render.mjs','/client.mjs','/vendor/three.module.js','/vendor/three.core.js']){const res=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(res.status,200,path);await res.arrayBuffer();}
  assert.equal((await fetch(`http://127.0.0.1:${port}/package.json`)).status,404);
  for(const path of ['/characters.mjs','/character-motion.mjs','/relay-scene.mjs','/vendor/three-addons/loaders/GLTFLoader.js','/vendor/three-addons/utils/BufferGeometryUtils.js','/vendor/three-addons/utils/SkeletonUtils.js']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.match(asset.headers.get('content-type'),/^text\/javascript/);await asset.arrayBuffer();}
- for(const path of ['/kaykit-operative.glb','/kaykit-elite.glb']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.equal(asset.headers.get('content-type'),'model/gltf-binary');const data=Buffer.from(await asset.arrayBuffer());assert.equal(data.toString('ascii',0,4),'glTF');assert.equal(data.readUInt32LE(4),2);assert.equal(data.readUInt32LE(8),data.length);const doc=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));assert.ok(doc.skins.length);assert.ok(doc.nodes.some(x=>x.name==='handslot.r'));assert.ok(doc.animations.some(x=>x.name==='2H_Ranged_Reload'));}
+ for(const path of ['/kaykit-operative.glb','/kaykit-elite.glb','/delta-operator.glb']){const asset=await fetch(`http://127.0.0.1:${port}${path}`);assert.equal(asset.status,200,path);assert.equal(asset.headers.get('content-type'),'model/gltf-binary');const data=Buffer.from(await asset.arrayBuffer());assert.equal(data.toString('ascii',0,4),'glTF');assert.equal(data.readUInt32LE(4),2);assert.equal(data.readUInt32LE(8),data.length);const doc=JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));assert.ok(doc.skins.length);if(path==='/delta-operator.glb'){assert.ok(doc.nodes.some(x=>x.name==='LeftHand'));assert.ok(doc.nodes.some(x=>x.name==='Spine'));assert.equal(doc.animations,undefined);assert.ok(data.length<3_000_000);}else{assert.ok(doc.nodes.some(x=>x.name==='handslot.r'));assert.ok(doc.animations.some(x=>x.name==='2H_Ranged_Reload'));}}
  const base=`http://127.0.0.1:${port}`,unauth=new WebSocket(url);const [err]=await once(unauth,'error');assert.match(err.message,/401/);
  const cookie=await ticket(base,'先锋⚡');const info=await fetch(base+'/session',{headers:{cookie}});assert.deepEqual(await info.json(),{name:'先锋⚡'});
  const a=connect(url,cookie);await once(a.ws,'open');assert.match((await a.send({t:'create',team:'monster'},x=>x.t==='error')).text,/队/);
@@ -268,7 +317,7 @@ test('每 60 秒随机空投医疗包与护甲，落点合法且可拾取',()=>{
 });
 
 test('玩家子弹高速飞行，怪物弹丸改为较大的慢速泡泡',()=>{
- assert.equal(WEAPONS[0].speed,60);assert.equal(WEAPONS[1].speed,80);
+ assert.equal(WEAPONS[0].speed,120);assert.equal(WEAPONS[1].speed,160);assert.equal(WEAPONS[0].damage,30);assert.equal(WEAPONS[1].damage,50);
  const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const e=Object.values(r.mob).find(q=>q.kind==='grunt');r.mob={[e.id]:e};
  Object.assign(e,{x:16,y:0,z:16,cast:step});Object.assign(p,{x:16,y:0,z:24,immune:0,armor:0});tick(r,step);
  const bubble=Object.values(r.bullets)[0];
@@ -278,7 +327,7 @@ test('玩家子弹高速飞行，怪物弹丸改为较大的慢速泡泡',()=>{
  const r2=makeRoom('PVP'),a=addPlayer(r2,'a','甲','blue'),b=addPlayer(r2,'b','乙','red');r2.mob={};
  Object.assign(a,{x:16,y:0,z:24,yaw:0,pitch:0,weapon:0,wait:0,immune:r2.time+2});a.ammo[0]=14;Object.assign(b,{x:16,y:0,z:16,immune:0,armor:0,health:100});
  aimAt(a,b,1);move(r2,a,{fire:true});tick(r2,step);move(r2,a,{fire:false});
- assert.equal(Object.values(r2.bullets)[0].speed,60,'手枪弹丸 22 -> 60');
+ assert.equal(Object.values(r2.bullets)[0].speed,120,'手枪弹丸速度加倍为 120');
  run(r2,.2);assert.ok(b.health<100||b.dead,'8 米内 0.2 秒命中');
 });
 test('怪物慢速泡泡可被玩家子弹打破，破碎成小气泡事件且子弹被消耗',()=>{
@@ -491,4 +540,118 @@ test('重启后登录态保持：同一密钥文件的旧 cookie 仍可用，密
  const c=connect(`ws://127.0.0.1:${b.server.address().port}/room`,cookie);await once(c.ws,'open');
  const room=await c.send({t:'create',team:'blue'},x=>x.t==='state');
  assert.equal(room.code.length,6,'旧 cookie 应能直接建房');
+});
+test('掩体三档高度与跳跃设计：趴姿掩体可跳上，蹲姿与站姿掩体不可跳上',()=>{
+ assert.deepEqual(COVER_HEIGHTS,{prone:.8,crouch:1.4,stand:1.85});assert.deepEqual([...COVER_TIERS],['prone','crouch','stand']);
+ assert.ok(Math.abs(JUMP.apex-JUMP.speed*JUMP.speed/(2*JUMP.gravity))<1e-12);
+ assert.ok(STANCES.prone<COVER_HEIGHTS.prone&&COVER_HEIGHTS.prone<STANCES.crouch-.11);
+ assert.ok(STANCES.crouch-.11<COVER_HEIGHTS.crouch&&COVER_HEIGHTS.crouch<STANCES.stand-.11);
+ assert.ok(COVER_HEIGHTS.stand>=1.8);
+ assert.ok(COVER_HEIGHTS.prone<JUMP.apex&&JUMP.apex<COVER_HEIGHTS.crouch,'跳跃顶点应高于趴姿掩体且低于蹲姿掩体');
+ assert.ok(JUMP.apex+COVER_HEIGHTS.prone>COVER_HEIGHTS.stand,'从趴姿掩体顶可继续跳上站姿掩体');
+ const w=makeWorld(0),m={on:false};
+ const jumpToward=(x,z,dirX,dirZ)=>{const p={x,y:0,z,yaw:0};for(let i=0;i<150;i++){locomotion(p,{x:dirX,z:dirZ,jump:i===0},step,w,m,{});if(i>5&&p.grounded)break;}return p;};
+ const prone=jumpToward(-12,11.5,0,1);assert.ok(Math.abs(prone.y-COVER_HEIGHTS.prone)<1e-6,`趴姿掩体应能跳上 ${JSON.stringify(prone)}`);assert.equal(prone.stance,'stand');assert.equal(prone.grounded,true);
+ const crouch=jumpToward(4,20.5,0,1);assert.ok(crouch.y<.05,'蹲姿掩体不应能跳上');assert.ok(crouch.z>18.9);
+ const stand=jumpToward(-5.4,-4,-1,0);assert.ok(stand.y<.05,'站姿掩体不应能跳上');assert.ok(stand.x>-7.4);
+});
+test('掩体遮挡分档生效，所有关卡与单挑地图掩体高度规范化',()=>{
+ const w=makeWorld(0),m={on:false},dead={};
+ const sees=(x,y,z,max=5)=>rayWorld(w,m,dead,{x,y,z},{x:0,y:0,z:-1},max).part;
+ assert.ok(sees(-12,.45,12),'趴姿掩体应挡住趴姿眼位 0.45');assert.equal(sees(-12,.97,12),null,'蹲姿眼位 0.97 应越过趴姿掩体');
+ assert.ok(sees(4,.97,21),'蹲姿掩体应挡住蹲姿眼位 0.97');assert.equal(sees(4,1.62,21),null,'站姿眼位 1.62 应越过蹲姿掩体');
+ assert.ok(sees(-8,1.62,2,6),'站姿掩体应挡住站姿眼位 1.62');assert.ok(sees(-8,.45,2,6),'站姿掩体也应挡住趴姿视线');
+ const worlds=[['红砂货站',makeWorld(0)],['潮汐泵站',makeWorld(1)],['熔芯铸造厂',makeWorld(2)],['折光观测塔',makeWorld(3)],['零点核心',makeWorld(4)],['沙城对决',makeDuelWorld('sand')],['星环中继站',makeDuelWorld('relay')]];
+ for(const [name,world] of worlds){
+  const count={prone:0,crouch:0,stand:0};
+  for(const b of world.solids){
+   if(b.tier){
+    assert.ok(COVER_TIERS.includes(b.tier),`${name}/${b.id} 档位非法 ${b.tier}`);
+    const top=b.y+b.h/2,bottom=b.base??(b.y-b.h/2),h=top-bottom;
+    assert.ok(Math.abs(h-COVER_HEIGHTS[b.tier])<1e-9,`${name}/${b.id} ${b.tier} 实际高度 ${h}`);
+    count[b.tier]++;
+   }else if(['sand','crate','cart'].includes(b.kind))assert.fail(`${name}/${b.id} ${b.kind} 缺少 tier`);
+  }
+  for(const tier of COVER_TIERS)assert.ok(count[tier]>0,`${name} 缺少 ${tier} 掩体`);
+ }
+});
+
+test('子弹速度加倍、伤害提高 50%：玩家枪械与怪物弹丸同步调整',()=>{
+ assert.equal(WEAPONS[0].speed,120);assert.equal(WEAPONS[1].speed,160);assert.equal(WEAPONS[0].damage,30);assert.equal(WEAPONS[1].damage,50);assert.equal(WEAPONS[2].damage,30);
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const e=Object.values(r.mob).find(q=>q.kind==='grunt');r.mob={[e.id]:e};
+ Object.assign(e,{x:16,y:0,z:16,cast:step});Object.assign(p,{x:16,y:0,z:24,immune:0,armor:0});tick(r,step);
+ const b=Object.values(r.bullets)[0];assert.equal(BUBBLE.speed,18,'怪物泡泡速度 9 -> 18');assert.equal(b.speed,BUBBLE.speed);assert.ok(Math.abs(b.n-13*.75*.75)<1e-9,'怪物普通弹伤害 13*0.75*0.75');
+ r.bullets={};e.cast=r.time+step;e.kind='hook';tick(r,step);assert.ok(Math.abs(Object.values(r.bullets)[0].n-13*.75)<1e-9,'钩射弹伤害 13*0.75');
+ r.bullets={};e.cast=r.time+step;e.kind='pierce';tick(r,step);assert.ok(Math.abs(Object.values(r.bullets)[0].n-13*.75)<1e-9,'贯穿弹伤害 13*0.75');
+ r.bullets={};e.kind='reflect';r.mob={[e.id]:e};
+ Object.assign(e,{x:16,y:0,z:22,hp:500,max:500,ward:r.time+10,attack:r.time+999,cast:0});Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:-.08,weapon:0,wait:0,health:100,down:false,dead:false,immune:r.time+2});p.ammo[0]=14;
+ move(r,p,{fire:true});tick(r,step);move(r,p,{fire:false});
+ let rb;for(let i=0;i<15&&!rb;i++){rb=Object.values(r.bullets).find(q=>q.team==='monster');if(!rb)tick(r,step);}
+ assert.ok(rb&&Math.abs(rb.n-11.25)<1e-9,'折镜反射弹伤害 11.25');
+ const r2=makeRoom('PVP'),a=addPlayer(r2,'a','甲','blue'),c=addPlayer(r2,'c','丙','red');r2.mob={};
+ Object.assign(a,{x:16,y:0,z:24,yaw:0,pitch:0,weapon:0,wait:0,immune:r2.time+2});a.ammo[0]=14;Object.assign(c,{x:16,y:0,z:16,immune:0,armor:0,health:100});
+ move(r2,a,{fire:true});tick(r2,step);move(r2,a,{fire:false});
+ const pb=Object.values(r2.bullets)[0];assert.equal(pb.speed,120);assert.equal(pb.n,30);
+});
+test('手雷拉引线后 4 秒内未投出会炸伤自己，第二次按键投出后落地引爆',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const e=Object.values(r.mob).find(q=>q.kind==='grunt');r.mob={[e.id]:e};
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:0,immune:0,armor:0,health:100,grounded:true,stance:'stand',dead:false,down:false});
+ Object.assign(e,{x:16,y:0,z:22,attack:r.time+999,cast:0,hp:62,max:62});
+ assert.deepEqual(p.nades,NADES.map(n=>n.count));
+ click(r,p,'throwable',0);
+ assert.equal(p.nades[0],1);assert.ok(p.armed);assert.ok(Math.abs(p.armed.fuseAt-(r.time-step)-4)<1e-9,'引线 4 秒');
+ run(r,3.8);assert.equal(r.ev.filter(x=>x.type==='boom').length,0);assert.equal(p.health,100);
+ run(r,.3);
+ const booms=r.ev.filter(x=>x.type==='boom');assert.equal(booms.length,1);assert.equal(booms[0].inHand,true);assert.equal(booms[0].kind,'frag');
+ assert.ok(p.health<100,'手里没扔出会炸伤自己');assert.equal(r.mob[e.id],undefined,'附近怪物被炸死');assert.equal(p.kills,1);assert.equal(p.armed,null);
+ const r2=makeRoom('local',true),q=addPlayer(r2,'solo','先锋');r2.mob={};
+ Object.assign(q,{x:16,y:0,z:24,yaw:0,pitch:.2,immune:r2.time+99,grounded:true,stance:'stand'});
+ click(r2,q,'throwable',0);click(r2,q,'throwable',0);
+ assert.equal(Object.keys(r2.nades).length,1,'第二次按键投出手雷');assert.equal(q.armed,null);assert.equal(Object.values(r2.nades)[0].fuseAt,NADES[0].fuse,'引线计时延续');
+ run(r2,4.1);
+ const b=r2.ev.filter(x=>x.type==='boom');assert.equal(b.length,1);assert.equal(b[0].inHand,false);assert.ok(b[0].z<23,'已飞离手中并在前方爆炸');assert.equal(Object.keys(r2.nades).length,0);
+});
+test('燃烧弹生成火焰区域持续灼烧，闪光弹致盲玩家并眩晕怪物',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const e=Object.values(r.mob).find(q=>q.kind==='grunt');r.mob={[e.id]:e};
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:-1.2,immune:0,armor:0,health:100,grounded:true,stance:'stand',dead:false,down:false});
+ Object.assign(e,{x:16,y:0,z:23,attack:r.time+999,cast:0,hp:62,max:62});
+ click(r,p,'throwable',1);click(r,p,'throwable',1);
+ let fire=null;for(let i=0;i<40&&!fire;i++){tick(r,step);fire=Object.values(r.haz).find(h=>h.kind==='fire');}
+ assert.ok(fire,'燃烧弹落地生成火焰');assert.ok(Math.abs(fire.end-fire.start-NADES[1].duration)<1e-9);
+ const hp=e.hp,ph=p.health;run(r,2);
+ assert.ok(e.hp<hp,'火焰灼烧怪物');assert.ok(p.health<ph,'站在火焰中玩家也受伤');
+ const r2=makeRoom('local',true),q=addPlayer(r2,'solo','先锋');const m=Object.values(r2.mob).find(x=>x.kind==='grunt');r2.mob={[m.id]:m};
+ Object.assign(q,{x:16,y:0,z:24,yaw:0,pitch:0,immune:r2.time+99,grounded:true,stance:'stand'});
+ Object.assign(m,{x:16,y:0,z:10,attack:r2.time+999,cast:0,hp:62,max:62});
+ click(r2,q,'throwable',2);click(r2,q,'throwable',2);
+ let fl=null;for(let i=0;i<90&&!fl;i++){tick(r2,step);fl=r2.ev.find(x=>x.type==='flash');}
+ assert.ok(fl,'闪光弹引爆');assert.ok(q.blindUntil>r2.time,'玩家被致盲');assert.ok(m.stunUntil>r2.time,'怪物被眩晕');
+ const z0=m.z,shots=r2.ev.filter(x=>x.type==='enemyShot').length;run(r2,1);assert.ok(Math.abs(m.z-z0)<1e-6,'眩晕期间怪物无法行动');assert.equal(r2.ev.filter(x=>x.type==='enemyShot').length,shots);
+});
+
+test('投掷物可取消：取消收回库存，切枪自动取消，拉线时开火不射出子弹',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');const e=Object.values(r.mob).find(q=>q.kind==='grunt');r.mob={[e.id]:e};
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:0,immune:0,armor:0,health:100,grounded:true,stance:'stand',dead:false,down:false});Object.assign(e,{x:16,y:0,z:10,attack:r.time+999,cast:0});
+ const start=p.nades[0];
+ click(r,p,'throwable',0);assert.equal(p.nades[0],start-1);assert.ok(p.armed);
+ click(r,p,'throwable',-1);assert.equal(p.armed,null);assert.equal(p.nades[0],start,'取消收回手雷');assert.equal(r.ev.filter(x=>x.type==='disarm').length,1);
+ click(r,p,'throwable',1);assert.ok(p.armed);click(r,p,'weapon',1);assert.equal(p.armed,null);assert.equal(p.nades[1],NADES[1].count,'切枪自动取消并收回');
+ Object.assign(p,{weapon:0,ammo:[14,5,0],wait:0,reload:0});const before=p.ammo[0];r.bullets={};
+ click(r,p,'throwable',0);move(r,p,{fire:true});tick(r,step);move(r,p,{fire:false});assert.equal(p.ammo[0],before,'拉线时开火不消耗弹药');assert.equal(Object.keys(r.bullets).length,0,'拉线时开火不发射子弹');
+ assert.equal(Object.keys(r.nades).length,0);
+});
+
+test('投掷弹道预测与服务器实际落点一致，并预测反弹与落地高度',()=>{
+ const r=makeRoom('local',true),p=addPlayer(r,'solo','先锋');r.mob={};
+ const eyeY=STANCES.stand-.11,a=aim(0,0.12),def=NADES[0],sp=def.speed,o={x:16+a.x*.4,y:eyeY+a.y*.4-.08,z:24+a.z*.4};
+ const pred=predictThrow(r.world,r.m,r.destroyed,o,{x:a.x*sp,y:a.y*sp+def.up,z:a.z*sp},def.fuse,def.kind,def);
+ assert.ok(pred.points.length>10,'预测轨迹包含足够采样点');assert.equal(pred.radius,def.radius);assert.ok(pred.dist>3,'预测出有效落点距离');
+ Object.assign(p,{x:16,y:0,z:24,yaw:0,pitch:0.12,immune:0,armor:0,health:100,grounded:true,stance:'stand',dead:false,down:false});
+ click(r,p,'throwable',0);click(r,p,'throwable',0);
+ let boom=null;for(let i=0;i<480&&!boom;i++){tick(r,step);boom=r.ev.find(x=>x.type==='boom');}
+ assert.ok(boom,'手雷引爆');assert.ok(Math.hypot(boom.x-pred.explode.x,boom.z-pred.explode.z)<.65,`预测落点与实际一致: 预测(${pred.explode.x.toFixed(2)},${pred.explode.z.toFixed(2)}) 实际(${boom.x.toFixed(2)},${boom.z.toFixed(2)})`);assert.ok(Math.abs(boom.y-pred.explode.y)<.65,'预测爆炸高度与实际一致');
+ const bounce=predictThrow(r.world,r.m,r.destroyed,{x:16,y:1.2,z:20},{x:0,y:-8,z:-10},4,'frag',def);
+ assert.ok(bounce.bounces>=1,'手雷触地反弹');assert.ok(bounce.points.some(q=>q.seg>=1),'反弹后仍有轨迹点');
+ const gy=support(r.world,r.m,r.destroyed,bounce.explode.x,bounce.explode.z,bounce.explode.y+.6);assert.ok(Number.isFinite(gy),'落点地面高度可求');
+ const fireP=predictThrow(r.world,r.m,r.destroyed,{x:16,y:1.2,z:20},{x:0,y:-6,z:-8},4,'fire',NADES[1]);assert.ok(fireP.hit,'燃烧弹碰物即炸');assert.equal(fireP.bounces,0);assert.equal(fireP.radius,NADES[1].radius);
 });

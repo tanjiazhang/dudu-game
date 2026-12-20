@@ -1,0 +1,420 @@
+{
+  "version": 1,
+  "rate": 32000,
+  "groups": {
+    "pistol": {
+      "files": [
+        "pistol_0.wav",
+        "pistol_1.wav",
+        "pistol_2.wav",
+        "pistol_3.wav"
+      ],
+      "critical": true
+    },
+    "sniper": {
+      "files": [
+        "sniper_0.wav",
+        "sniper_1.wav",
+        "sniper_2.wav",
+        "sniper_3.wav"
+      ],
+      "critical": true
+    },
+    "distant": {
+      "files": [
+        "distant_0.wav",
+        "distant_1.wav",
+        "distant_2.wav",
+        "distant_3.wav"
+      ],
+      "critical": true
+    },
+    "enemyShot": {
+      "files": [
+        "enemyShot_0.wav",
+        "enemyShot_1.wav",
+        "enemyShot_2.wav",
+        "enemyShot_3.wav"
+      ],
+      "critical": true
+    },
+    "mech": {
+      "files": [
+        "mech_0.wav",
+        "mech_1.wav",
+        "mech_2.wav",
+        "mech_3.wav"
+      ],
+      "critical": false
+    },
+    "crack": {
+      "files": [
+        "crack_0.wav",
+        "crack_1.wav",
+        "crack_2.wav",
+        "crack_3.wav"
+      ],
+      "critical": false
+    },
+    "whizby": {
+      "files": [
+        "whizby_0.wav",
+        "whizby_1.wav",
+        "whizby_2.wav",
+        "whizby_3.wav"
+      ],
+      "critical": false
+    },
+    "hit": {
+      "files": [
+        "hit_0.wav",
+        "hit_1.wav",
+        "hit_2.wav",
+        "hit_3.wav"
+      ],
+      "critical": true
+    },
+    "hitWeak": {
+      "files": [
+        "hitWeak_0.wav",
+        "hitWeak_1.wav",
+        "hitWeak_2.wav",
+        "hitWeak_3.wav"
+      ],
+      "critical": true
+    },
+    "kill": {
+      "files": [
+        "kill_0.wav",
+        "kill_1.wav",
+        "kill_2.wav",
+        "kill_3.wav"
+      ],
+      "critical": true
+    },
+    "hurt": {
+      "files": [
+        "hurt_0.wav",
+        "hurt_1.wav",
+        "hurt_2.wav",
+        "hurt_3.wav"
+      ],
+      "critical": false
+    },
+    "death": {
+      "files": [
+        "death_0.wav",
+        "death_1.wav",
+        "death_2.wav",
+        "death_3.wav"
+      ],
+      "critical": false
+    },
+    "deathElite": {
+      "files": [
+        "deathElite_0.wav",
+        "deathElite_1.wav",
+        "deathElite_2.wav",
+        "deathElite_3.wav"
+      ],
+      "critical": false
+    },
+    "impactConcrete": {
+      "files": [
+        "impactConcrete_0.wav",
+        "impactConcrete_1.wav",
+        "impactConcrete_2.wav",
+        "impactConcrete_3.wav"
+      ],
+      "critical": true
+    },
+    "impactMetal": {
+      "files": [
+        "impactMetal_0.wav",
+        "impactMetal_1.wav",
+        "impactMetal_2.wav",
+        "impactMetal_3.wav"
+      ],
+      "critical": false
+    },
+    "impactSand": {
+      "files": [
+        "impactSand_0.wav",
+        "impactSand_1.wav",
+        "impactSand_2.wav",
+        "impactSand_3.wav"
+      ],
+      "critical": false
+    },
+    "impactWater": {
+      "files": [
+        "impactWater_0.wav",
+        "impactWater_1.wav",
+        "impactWater_2.wav",
+        "impactWater_3.wav"
+      ],
+      "critical": false
+    },
+    "stepConcrete": {
+      "files": [
+        "stepConcrete_0.wav",
+        "stepConcrete_1.wav",
+        "stepConcrete_2.wav",
+        "stepConcrete_3.wav"
+      ],
+      "critical": true
+    },
+    "stepMetal": {
+      "files": [
+        "stepMetal_0.wav",
+        "stepMetal_1.wav",
+        "stepMetal_2.wav",
+        "stepMetal_3.wav"
+      ],
+      "critical": false
+    },
+    "stepSand": {
+      "files": [
+        "stepSand_0.wav",
+        "stepSand_1.wav",
+        "stepSand_2.wav",
+        "stepSand_3.wav"
+      ],
+      "critical": false
+    },
+    "stepWater": {
+      "files": [
+        "stepWater_0.wav",
+        "stepWater_1.wav",
+        "stepWater_2.wav",
+        "stepWater_3.wav"
+      ],
+      "critical": false
+    },
+    "swing": {
+      "files": [
+        "swing_0.wav",
+        "swing_1.wav",
+        "swing_2.wav",
+        "swing_3.wav"
+      ],
+      "critical": false
+    },
+    "blade": {
+      "files": [
+        "blade_0.wav",
+        "blade_1.wav",
+        "blade_2.wav",
+        "blade_3.wav"
+      ],
+      "critical": false
+    },
+    "break": {
+      "files": [
+        "break_0.wav",
+        "break_1.wav",
+        "break_2.wav",
+        "break_3.wav"
+      ],
+      "critical": false
+    },
+    "shield": {
+      "files": [
+        "shield_0.wav",
+        "shield_1.wav",
+        "shield_2.wav",
+        "shield_3.wav"
+      ],
+      "critical": false
+    },
+    "pop": {
+      "files": [
+        "pop_0.wav",
+        "pop_1.wav",
+        "pop_2.wav",
+        "pop_3.wav"
+      ],
+      "critical": false
+    },
+    "beam": {
+      "files": [
+        "beam_0.wav",
+        "beam_1.wav",
+        "beam_2.wav",
+        "beam_3.wav"
+      ],
+      "critical": false
+    },
+    "boom": {
+      "files": [
+        "boom_0.wav",
+        "boom_1.wav",
+        "boom_2.wav",
+        "boom_3.wav"
+      ],
+      "critical": true
+    },
+    "flash": {
+      "files": [
+        "flash_0.wav",
+        "flash_1.wav",
+        "flash_2.wav",
+        "flash_3.wav"
+      ],
+      "critical": false
+    },
+    "throw": {
+      "files": [
+        "throw_0.wav",
+        "throw_1.wav",
+        "throw_2.wav",
+        "throw_3.wav"
+      ],
+      "critical": false
+    },
+    "arm": {
+      "files": [
+        "arm_0.wav",
+        "arm_1.wav",
+        "arm_2.wav",
+        "arm_3.wav"
+      ],
+      "critical": false
+    },
+    "pickup": {
+      "files": [
+        "pickup_0.wav",
+        "pickup_1.wav",
+        "pickup_2.wav",
+        "pickup_3.wav"
+      ],
+      "critical": false
+    },
+    "heal": {
+      "files": [
+        "heal_0.wav",
+        "heal_1.wav",
+        "heal_2.wav",
+        "heal_3.wav"
+      ],
+      "critical": false
+    },
+    "switch": {
+      "files": [
+        "switch_0.wav",
+        "switch_1.wav",
+        "switch_2.wav",
+        "switch_3.wav"
+      ],
+      "critical": false
+    },
+    "ui": {
+      "files": [
+        "ui_0.wav",
+        "ui_1.wav",
+        "ui_2.wav",
+        "ui_3.wav"
+      ],
+      "critical": true
+    },
+    "jump": {
+      "files": [
+        "jump_0.wav",
+        "jump_1.wav",
+        "jump_2.wav",
+        "jump_3.wav"
+      ],
+      "critical": false
+    },
+    "land": {
+      "files": [
+        "land_0.wav",
+        "land_1.wav",
+        "land_2.wav",
+        "land_3.wav"
+      ],
+      "critical": false
+    },
+    "slide": {
+      "files": [
+        "slide_0.wav",
+        "slide_1.wav",
+        "slide_2.wav",
+        "slide_3.wav"
+      ],
+      "critical": false
+    },
+    "stage": {
+      "files": [
+        "stage_0.wav",
+        "stage_1.wav",
+        "stage_2.wav",
+        "stage_3.wav"
+      ],
+      "critical": false
+    },
+    "victory": {
+      "files": [
+        "victory_0.wav",
+        "victory_1.wav",
+        "victory_2.wav",
+        "victory_3.wav"
+      ],
+      "critical": false
+    },
+    "defeat": {
+      "files": [
+        "defeat_0.wav",
+        "defeat_1.wav",
+        "defeat_2.wav",
+        "defeat_3.wav"
+      ],
+      "critical": false
+    },
+    "boss": {
+      "files": [
+        "boss_0.wav",
+        "boss_1.wav",
+        "boss_2.wav",
+        "boss_3.wav"
+      ],
+      "critical": false
+    },
+    "ambienceHall": {
+      "files": [
+        "ambienceHall_0.wav"
+      ],
+      "critical": false
+    },
+    "ambienceForge": {
+      "files": [
+        "ambienceForge_0.wav"
+      ],
+      "critical": false
+    },
+    "ambienceUnderground": {
+      "files": [
+        "ambienceUnderground_0.wav"
+      ],
+      "critical": false
+    },
+    "ambienceOutdoor": {
+      "files": [
+        "ambienceOutdoor_0.wav"
+      ],
+      "critical": false
+    },
+    "musicCalm": {
+      "files": [
+        "musicCalm_0.wav"
+      ],
+      "critical": false
+    },
+    "musicCombat": {
+      "files": [
+        "musicCombat_0.wav"
+      ],
+      "critical": false
+    }
+  }
+}

@@ -4,7 +4,7 @@ import {TEAMS} from './world.mjs';
 import {applyFingerMotion,bindFingers,createHumanoidRig,VIEW_EQUIPMENT_MOTION} from './character-motion.mjs';
 
 export const DEFAULT_CHARACTER_STYLE='frontier';
-export const CHARACTER_STYLE_LABELS=Object.freeze({classic:'经典体素',voxel:'精制体素',imported:'现成模型',frontier:'原创科幻'});
+export const CHARACTER_STYLE_LABELS=Object.freeze({classic:'经典体素',voxel:'精制体素',imported:'现成模型',frontier:'原创科幻',delta:'三角洲干员'});
 export function resolveCharacterStyle(style,explicit=true){
  return Object.hasOwn(CHARACTER_STYLE_LABELS,style)&&(style!=='classic'||explicit)?style:DEFAULT_CHARACTER_STYLE;
 }
@@ -12,6 +12,35 @@ export function resolveCharacterStyle(style,explicit=true){
 const box=new T.BoxGeometry(1,1,1), sphere=new T.SphereGeometry(.5,12,8), diamond=new T.OctahedronGeometry(.5), cylinder=new T.CylinderGeometry(.5,.5,1,12), taper=new T.CylinderGeometry(.47,.36,1,10);
 const panel=(()=>{const p=new T.Shape();p.moveTo(-.37,-.5);p.lineTo(.37,-.5);p.lineTo(.5,-.28);p.lineTo(.5,.30);p.lineTo(.32,.5);p.lineTo(-.32,.5);p.lineTo(-.5,.30);p.lineTo(-.5,-.28);p.closePath();const g=new T.ExtrudeGeometry(p,{depth:.68,bevelThickness:.07,bevelSize:.055,bevelSegments:1,steps:1,curveSegments:1});g.center();g.computeBoundingBox();const s=g.boundingBox.getSize(new T.Vector3());return g.scale(1/s.x,1/s.y,1/s.z);})();
 const neutral=(c,roughness,metalness=0)=>new T.MeshStandardMaterial({color:c,roughness,metalness});
+// A style defines characters, every enemy kind and every weapon. Geometry and挂点 stay shared; only the look changes.
+const WEAPON_STYLES=Object.freeze({
+ classic:Object.freeze({frame:0x485967,grip:0x202831,barrel:0x485967,edge:0xfec978,accent:0x82dbff,geometry:box}),
+ voxel:Object.freeze({frame:0x9fb0bd,grip:0x3b4756,barrel:0x6d7f8b,edge:0xffbd6a,accent:0x9ce9ff,geometry:panel}),
+ imported:Object.freeze({frame:0x806a55,grip:0x33283a,barrel:0xb08d5e,edge:0x9ee8c5,accent:0xffd18a,geometry:taper}),
+ frontier:Object.freeze({frame:0x3f4d5b,grip:0x19212d,barrel:0x7d93a2,edge:0x8ce6e8,accent:0x82dbff,geometry:panel}),
+ delta:Object.freeze({frame:0x4a4b3d,grip:0x262b25,barrel:0x8f8a6b,edge:0xffc477,accent:0x9ee0ff,geometry:box})
+});
+const weaponStyles=new Map();
+export function weaponStyle(style){
+ const key=resolveCharacterStyle(style);if(weaponStyles.has(key))return weaponStyles.get(key);
+ const s=WEAPON_STYLES[key],materials=Object.freeze({
+  frame:neutral(s.frame,.58,.36),grip:neutral(s.grip,.83,.08),barrel:neutral(s.barrel,.48,.48),
+  edge:new T.MeshStandardMaterial({color:s.edge,emissive:s.edge,emissiveIntensity:.55,roughness:.41}),
+  accent:new T.MeshStandardMaterial({color:s.accent,emissive:s.accent,emissiveIntensity:.90,roughness:.35}),
+  hands:neutral(s.grip,.84,.05)
+ });
+ const entry=Object.freeze({style:key,materials,geometry:s.geometry});weaponStyles.set(key,entry);return entry;
+}
+// Meshes are tagged with wpnRole by the weapon builders; wpnOwn marks materials owned by a throwable instance.
+export function applyWeaponStyle(root,style){
+ const s=weaponStyle(style);let count=0;
+ root.traverse(o=>{if(!o.isMesh)return;const role=o.userData.wpnRole,m=s.materials[role];if(!m)return;
+  if(o.userData.wpnOwn){if(!o.userData.wpnKind){o.material.color.copy(m.color);if(o.material.emissive&&m.emissive)o.material.emissive.copy(m.emissive);}o.material.emissiveIntensity=m.emissiveIntensity??0;o.material.roughness=m.roughness;o.material.metalness=m.metalness;}
+  else o.material=m;
+  o.geometry=s.geometry;count++;
+ });
+ return count;
+}
 const stages=[0xff8e57,0x60e6d9,0xff9b4f,0xd6a0ff,0x7ba7ff];
 const layouts={charge:'prow',shield:'shield',web:'cells',summon:'beacon',crane:'prow',eel:'fins',shock:'cells',fan:'fins',mines:'cells',push:'prow',hook:'tool',leap:'fins',flame:'tool',link:'beacon',molten:'prow',clone:'fins',pierce:'tool',silence:'beacon',flank:'fins',reflect:'shield',gravity:'cells',lock:'tool',twin:'shield',demolish:'tool',latch:'beacon'};
 const group=(parent,x=0,y=0,z=0)=>{const g=new T.Group();g.position.set(x,y,z);parent?.add(g);return g;};
@@ -138,7 +167,7 @@ function cloneArmor(style,e,stage){
 
 const castOf={shield:'guard',tool:'tool',prow:'tool',cells:'raise',beacon:'raise',fins:'raise'};
 export function builtCharacter(style,e,stage){
- const a=cloneArmor(style,e,stage),rig=createHumanoidRig(a.root,a),castStyle=castOf[layouts[e.kind]];
+ const a=cloneArmor(style,e,stage),rig=createHumanoidRig(a.root,a),castStyle=castOf[layouts[e.kind]??(e.kind==='boss'?'prow':'fins')];
  return {...a,rig,weaponHand:rig.mount,pose(p,weapon){
   a.accessory.rotation.x=(p.wind||0)*.22+Math.sin(p.t*5+p.phase)*.046;
   a.glow.emissiveIntensity=p.stagger>0?1.15+p.stagger*1.45:p.ward?1.5:1+Math.sin(p.t*3+p.phase)*.14+(p.wind||0)*.9;
@@ -147,7 +176,7 @@ export function builtCharacter(style,e,stage){
 }
 
 const supplied={};
-let pendingAssets;
+let pendingAssets,pendingDeltaAssets;
 export function loadCharacterAssets(){
  if(pendingAssets)return pendingAssets;
  const loaderModule=import('three/addons/loaders/GLTFLoader.js').catch(()=>import('./vendor/three-addons/loaders/GLTFLoader.js?retry=1'));
@@ -156,7 +185,7 @@ export function loadCharacterAssets(){
   const loader=new GLTFLoader();const [operative,elite]=await Promise.all(['kaykit-operative.glb','kaykit-elite.glb'].map(name=>loader.loadAsync(new URL(name,import.meta.url).href)));
   const templates=[operative,elite];
   for(const asset of templates)if(!asset.scene.getObjectByName('chest'))throw Error('角色资源缺少躯干骨骼');
-  Object.assign(supplied,{operative,elite,clone});
+  primeCharacterAssets({operative,elite,clone});
  }).catch(err=>{pendingAssets=null;throw err;});
  return pendingAssets;
 }
@@ -167,18 +196,78 @@ export function bindKayKitRig(root,model,height){
  const legs=['l','r'].map(s=>({upper:get(`upperleg${s}`),lower:get(`lowerleg${s}`),end:get(`foot${s}`)}));
  return {arms,legs,rig:createHumanoidRig(root,{arms,legs,body:get('chest'),head:get('head'),height})};
 }
-export function importedCharacter(e,stage){
- if(!supplied.clone||e.kind==='crawler'||e.kind==='boss'||e.kind==='cloneDecoy')return null;
- const asset=e.elite?supplied.elite:supplied.operative,root=group(),model=supplied.clone(asset.scene);root.add(model);model.rotation.y=Math.PI;
- model.scale.setScalar(e.elite?.79:e.ally?.80:.71);
+const DELTA_BONES=['Hips','Spine','Head','LeftArm','LeftForeArm','LeftHand','RightArm','RightForeArm','RightHand','LeftUpLeg','LeftLeg','LeftFoot','RightUpLeg','RightLeg','RightFoot'];
+export function loadDeltaAssets(){
+ if(pendingDeltaAssets)return pendingDeltaAssets;
+ const loaderModule=import('three/addons/loaders/GLTFLoader.js').catch(()=>import('./vendor/three-addons/loaders/GLTFLoader.js?retry=1'));
+ const skeletonModule=import('three/addons/utils/SkeletonUtils.js').catch(()=>import('./vendor/three-addons/utils/SkeletonUtils.js?retry=1'));
+ pendingDeltaAssets=Promise.all([loaderModule,skeletonModule]).then(async([{GLTFLoader},{clone}])=>{
+  const asset=await new GLTFLoader().loadAsync(new URL('delta-operator.glb',import.meta.url).href);
+  for(const name of DELTA_BONES)if(!asset.scene.getObjectByName(name))throw Error(`三角洲干员资源缺少骨骼：${name}`);
+  primeCharacterAssets({delta:asset,clone});
+ }).catch(err=>{pendingDeltaAssets=null;throw err;});
+ return pendingDeltaAssets;
+}
+// Mixamo-style bones in a centimeter armature (Armature scale .01): grip slots are placed in bone-local units.
+export function bindDeltaRig(root,model,height=1.82){
+ root.updateWorldMatrix(true,true);
+ const fromRoot=new T.Quaternion();root.getWorldQuaternion(fromRoot).invert();
+ const grip=hand=>{
+  const basis=new T.Quaternion();hand.getWorldQuaternion(basis).premultiply(fromRoot);
+  const scale=new T.Vector3();hand.getWorldScale(scale);
+  const slot=group(hand,0,.085/Math.max(1e-6,scale.y),0);slot.name=`grip_${hand.name}`;slot.quaternion.copy(basis).invert();
+  return slot;
+ };
+ const get=name=>model.getObjectByName(name);
+ const arms=['Left','Right'].map(side=>{const end=get(`${side}Hand`);return {upper:get(`${side}Arm`),lower:get(`${side}ForeArm`),end,slot:end?grip(end):null};});
+ const legs=['Left','Right'].map(side=>({upper:get(`${side}UpLeg`),lower:get(`${side}Leg`),end:get(`${side}Foot`)}));
+ return {arms,legs,rig:createHumanoidRig(root,{arms,legs,body:get('Spine'),head:get('Head'),height})};
+}
+export function deltaCharacter(e,stage){
+ if(!supplied.clone||!supplied.delta)return null;
+ const boss=e.kind==='boss',crawl=e.kind==='crawler',ghost=e.kind==='cloneDecoy',heavy=e.elite||boss,layout=layouts[e.kind]??(boss?'prow':'fins');
+ const root=group(),model=supplied.clone(supplied.delta.scene);root.add(model);model.rotation.y=Math.PI;
+ model.scale.setScalar(boss?1.30:e.elite?1.04:crawl?.78:e.ally?1:.92);
+ if(crawl)root.scale.set(1.08,.55,1.20);
  const m=palette('frontier',e,stage),tinted=new Map(),skeletons=new Set();
  model.traverse(o=>{if(!o.isMesh)return;o.castShadow=true;if(o.isSkinnedMesh){o.frustumCulled=false;skeletons.add(o.skeleton);}
-  if(!tinted.has(o.material)){const material=o.material.clone();material.color.lerp(m.trim.color,.53);material.roughness=.75;tinted.set(o.material,material);}o.material=tinted.get(o.material);
+  if(!tinted.has(o.material)){const material=o.material.clone();material.color.lerp(m.trim.color,e.ally?.40:.50);material.roughness=.78;if(ghost)Object.assign(material,{transparent:true,opacity:.34,depthWrite:false});tinted.set(o.material,material);}o.material=tinted.get(o.material);
  });
- const badge=group(root,0,e.elite?1.12:e.ally?1.0:.93,-.231),core=element(badge,e.elite?diamond:panel,m.glow,0,0,-.025,e.elite?.134:.095,.065,.045);
- const {arms,rig}=bindKayKitRig(root,model,e.elite?1.83:e.ally?1.73:1.59),[leftArm,rightArm]=arms,layout=layouts[e.kind];
- const extras=group(root,0,e.elite?1.07:1.0,0);
- if(e.elite){
+ const badge=group(root,0,boss?1.68:e.elite?1.40:crawl?.62:e.ally?1.32:1.22,-.245),core=element(badge,heavy?diamond:panel,m.glow,0,0,-.025,heavy?.134:.095,.065,.045);
+ const {arms,rig}=bindDeltaRig(root,model,boss?2.40:e.elite?1.92:crawl?1.10:e.ally?1.85:1.70),[leftArm,rightArm]=arms;
+ const extras=group(root,0,boss?1.56:heavy?1.30:1.18,0);
+ // Bone-local units are 100x world meters for the centimeter armature; compensate so accessories keep their size.
+ const attach=(bone,x,y,z)=>{const scale=new T.Vector3();bone.getWorldScale(scale);const g=group(bone,x/scale.x,y/scale.y,z/scale.z);g.scale.setScalar(1/scale.x);g.userData.owned=true;return g;};
+ if(heavy){
+  for(const s of [-1,1]){
+   const tall=layout==='beacon'||layout==='fins',x=layout==='prow'?.232:.180;
+   element(extras,panel,m.skin,s*x,tall?.16:.11,.235,.136,tall?.32:.19,.164,-.20,0,-s*.24);
+   element(extras,panel,m.shell,s*(x+.023),tall?.19:.143,.291,.108,tall?.23:.13,.070,-.20,0,-s*.26);
+   element(extras,panel,m.glow,s*(x+.029),tall?.22:.15,.330,.028,tall?.16:.065,.017,-.22,0,-s*.27);
+  }
+  if(layout==='shield'&&leftArm.lower){const shield=attach(leftArm.lower,0,.10,-.18);element(shield,panel,m.skin,0,0,-.03,.48,.63,.13,0,0,.19);element(shield,panel,m.trim,0,0,-.101,.36,.49,.04,0,0,.19);element(shield,diamond,m.glow,0,0,-.13,.09,.19,.03);batch(shield);}
+  if(layout==='tool'&&rightArm.lower){const tool=attach(rightArm.lower,0,.11,-.14);element(tool,panel,m.shell,0,0,-.07,.23,.27,.22);element(tool,panel,m.glow,0,0,-.19,.085,.12,.025);batch(tool);}
+  batch(extras);extras.userData.owned=true;
+ }
+ return {root,rig,weaponHand:rig.mount,pose(p,weapon){
+  const wind=p.wind||0;extras.rotation.x=wind*.25+Math.sin(p.gait||0)*p.strength*.08;core.material.emissiveIntensity=.96+wind*1.2+p.stagger*.79+(p.ward?.55:0);
+  return rig.apply({...p,castStyle:castOf[layout]},weapon);
+ },dispose(){for(const skeleton of skeletons)skeleton.dispose();for(const material of tinted.values())material.dispose();for(const material of Object.values(m))material.dispose();root.traverse(o=>{if(o.userData.owned)for(const child of o.children)if(child.isMesh)child.geometry.dispose();});}};
+}
+export function importedCharacter(e,stage){
+ if(!supplied.clone)return null;
+ const boss=e.kind==='boss',crawl=e.kind==='crawler',ghost=e.kind==='cloneDecoy',heavy=e.elite||boss,layout=layouts[e.kind]??(boss?'prow':'fins');
+ const asset=heavy?supplied.elite:supplied.operative,root=group(),model=supplied.clone(asset.scene);root.add(model);model.rotation.y=Math.PI;
+ model.scale.setScalar(boss?1.12:e.elite?.79:crawl?.60:e.ally?.80:.71);
+ if(crawl)root.scale.set(1.08,.55,1.20);
+ const m=palette('frontier',e,stage),tinted=new Map(),skeletons=new Set();
+ model.traverse(o=>{if(!o.isMesh)return;o.castShadow=true;if(o.isSkinnedMesh){o.frustumCulled=false;skeletons.add(o.skeleton);}
+  if(!tinted.has(o.material)){const material=o.material.clone();material.color.lerp(m.trim.color,.53);material.roughness=.75;if(ghost)Object.assign(material,{transparent:true,opacity:.34,depthWrite:false});tinted.set(o.material,material);}o.material=tinted.get(o.material);
+ });
+ const badge=group(root,0,boss?1.44:e.elite?1.12:crawl?.56:e.ally?1.0:.93,-.231),core=element(badge,heavy?diamond:panel,m.glow,0,0,-.025,heavy?.134:.095,.065,.045);
+ const {arms,rig}=bindKayKitRig(root,model,boss?2.32:e.elite?1.83:crawl?1.08:e.ally?1.73:1.59),[leftArm,rightArm]=arms;
+ const extras=group(root,0,boss?1.34:heavy?1.07:1.0,0);
+ if(heavy){
   for(const s of [-1,1]){
    const tall=layout==='beacon'||layout==='fins',x=layout==='prow'?.232:.180;
    element(extras,panel,m.skin,s*x,tall?.16:.11,.235,.136,tall?.32:.19,.164,-.20,0,-s*.24);
@@ -195,20 +284,29 @@ export function importedCharacter(e,stage){
  },dispose(){for(const skeleton of skeletons)skeleton.dispose();for(const material of tinted.values())material.dispose();for(const material of Object.values(m))material.dispose();root.traverse(o=>{if(o.userData.owned)for(const child of o.children)if(child.isMesh)child.geometry.dispose();});}};
 }
 
+// Test hook and central style dispatch: every enemy kind must be produced by the selected style.
+export function primeCharacterAssets(values){Object.assign(supplied,values);}
+export function characterVisual(style,e,stage){
+ if(style==='imported')return importedCharacter(e,stage);
+ if(style==='delta')return deltaCharacter(e,stage);
+ return builtCharacter(style==='voxel'?'voxel':'frontier',e,stage);
+}
+
 const lodCache=new Map();
 export function characterLod(style,e,stage){
  if(style==='classic')return null;
  const key=`${style}/${e.kind}/${Number(!!e.elite)}/${stage}`;
  if(!lodCache.has(key)){
-  const root=group(),m=palette(style==='imported'?'frontier':style,e,stage),voxel=style==='voxel',imported=style==='imported',heavy=e.elite,crawl=e.kind==='crawler';
-  const shell=voxel?box:panel,face=imported?sphere:shell;
+  const root=group(),m=palette(style==='imported'||style==='delta'?'frontier':style,e,stage),voxel=style==='voxel',imported=style==='imported',delta=style==='delta',heavy=e.elite||e.kind==='boss',crawl=e.kind==='crawler';
+  const shell=voxel?box:panel,face=imported||delta?sphere:shell,military=imported||delta;
   if(imported){m.skin.color.setHex(heavy?0x546173:0x4d445e);m.shell.color.setHex(heavy?0xc5ccd3:0x8c84a6);}
+  else if(delta){m.joint.color.setHex(0x2d3429);m.skin.color.setHex(heavy?0x786c4a:0x606b4e);m.shell.color.setHex(heavy?0xa89b72:0x8b8a6d);}
   element(root,shell,m.joint,0,.72,0,.45,.27,.34);
   element(root,shell,m.skin,0,1.07,0,heavy?.67:.56,.52,.40);
   element(root,shell,m.shell,0,1.16,-.18,heavy?.55:.47,.29,.10);
-  element(root,face,m.skin,0,1.62,0,imported?.58:.44,imported?.45:.36,.40);
-  element(root,shell,m.joint,0,1.62,-.198,imported?.37:.30,.13,.050);
-  element(root,voxel?box:panel,m.glow,0,1.627,-.226,imported?.24:.30,.038,.024);
+  element(root,face,m.skin,0,1.62,0,military?.58:.44,military?.45:.36,.40);
+  element(root,shell,m.joint,0,1.62,-.198,military?.37:.30,.13,.050);
+  element(root,voxel?box:panel,m.glow,0,1.627,-.226,military?.24:.30,.038,.024);
   element(root,voxel?box:diamond,m.glow,0,1.15,-.241,heavy?.14:.107,.126,.043);
   for(const s of [-1,1]){
    element(root,shell,m.joint,s*.158,.31,.015,.198,.62,.208);
@@ -217,7 +315,7 @@ export function characterLod(style,e,stage){
    element(root,shell,m.shell,s*(heavy?.426:.375),.805,-.068,.156,.275,.168,0,0,s*.17);
    if(heavy)element(root,shell,m.skin,s*.20,1.23,.245,.135,.40,.17,-.19,0,-s*.18);
   }
-  if(imported)element(root,panel,m.skin,0,.82,.255,heavy?.48:.39,.69,.13,.09);
+  if(military)element(root,panel,m.skin,0,.82,.255,heavy?.48:.39,.69,.13,.09);
   if(layouts[e.kind]==='shield'){
    element(root,shell,m.skin,-.446,.99,-.24,.41,.59,.10,0,0,-.13);
    element(root,diamond,m.glow,-.446,1.01,-.30,.103,.22,.019,0,0,-.13);
@@ -231,14 +329,15 @@ export function characterLod(style,e,stage){
 
 const fpPalettes=new Map();
 export function firstPersonHands(style,team,index){
- const key=`${style}/${team}`,classic=style==='classic',imported=style==='imported';
+ const key=`${style}/${team}`,classic=style==='classic',imported=style==='imported',delta=style==='delta';
  if(!fpPalettes.has(key)){
   const m=palette(style,{ally:true,team},0);
   if(classic)for(const material of [m.joint,m.skin,m.shell,m.trim])material.color.setHex(0x202831);
   else if(imported){m.joint.color.setHex(0x262035);m.skin.color.setHex(0x615372);m.shell.color.setHex(0xc8aec0);m.trim.color.setHex(0xffc982);}
+  else if(delta){m.joint.color.setHex(0x33382c);m.skin.color.setHex(0x7a7457);m.shell.color.setHex(0xb9ac86);m.trim.color.setHex(0xf5c572);}
   fpPalettes.set(key,m);
  }
- const m=fpPalettes.get(key),g=group(),rightHand=group(g),leftHand=group(g),shape=classic?box:style==='voxel'||imported?panel:taper;g.name=`view-hands-${style}`;
+ const m=fpPalettes.get(key),g=group(),rightHand=group(g),leftHand=group(g),shape=classic?box:style==='voxel'||imported||delta?panel:taper;g.name=`view-hands-${style}`;
  const profile=VIEW_EQUIPMENT_MOTION[index],rightGrip=new T.Vector3().fromArray(profile.main),leftGrip=new T.Vector3().fromArray(profile.support??[-.34,-.18,.22]);
  const rightSocket=group(rightHand,0,-.046,0),leftSocket=group(leftHand,0,-.046,0),anchors=[rightSocket,leftSocket],hands=[rightHand,leftHand],fingerSets=[],forearms=[];
  for(const [i,part] of hands.entries()){

@@ -9,7 +9,13 @@ import {makeRoom,addPlayer,removePlayer,command,tick,snapshot} from './game.mjs'
 const files=new Map(Object.entries({'/':['index.html','text/html'],'/index.html':['index.html','text/html'],'/style.css':['style.css','text/css'],'/client.mjs':['client.mjs','text/javascript'],'/audio.mjs':['audio.mjs','text/javascript'],'/render.mjs':['render.mjs','text/javascript'],'/world.mjs':['world.mjs','text/javascript'],'/game.mjs':['game.mjs','text/javascript'],'/vendor/three.module.js':['node_modules/three/build/three.module.js','text/javascript'],'/vendor/three.core.js':['node_modules/three/build/three.core.js','text/javascript']}));
 for(const name of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils/SkeletonUtils.js'])files.set(`/vendor/three-addons/${name}`,[`node_modules/three/examples/jsm/${name}`,'text/javascript']);
 for(const name of ['characters.mjs','character-motion.mjs','relay-scene.mjs'])files.set(`/${name}`,[name,'text/javascript']);
-for(const name of ['kaykit-operative.glb','kaykit-elite.glb'])files.set(`/${name}`,[name,'model/gltf-binary']);
+for(const name of ['kaykit-operative.glb','kaykit-elite.glb','delta-operator.glb'])files.set(`/${name}`,[name,'model/gltf-binary']);
+files.set('/audio/manifest.json',['audio/manifest.json','application/json']);
+const sfxFile=path=>{
+ if(!path?.startsWith('/audio/sfx/'))return null;
+ const name=path.slice('/audio/sfx/'.length);
+ return /^[A-Za-z0-9_]+\.wav$/.test(name)?['audio/sfx/'+name,'audio/wav']:null;
+};
 const symbols='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const size=4;
 const ROOM_IDLE_TTL=60_000,ROOM_SWEEP_MS=5_000;
@@ -49,8 +55,8 @@ export function createGameServer({idleTTL=ROOM_IDLE_TTL,sweepInterval=ROOM_SWEEP
    json(res,200,{rooms:list});return;
   }
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{Allow:'GET, HEAD'});res.end();return;}
-  const f=files.get(path);if(!f){res.writeHead(404);res.end();return;}
-  const disk=fileURLToPath(new URL(f[0],import.meta.url));try{const s=await stat(disk);res.writeHead(200,{'Content-Type':f[1].startsWith('text/')?`${f[1]}; charset=utf-8`:f[1],'Content-Length':s.size,'X-Content-Type-Options':'nosniff','Cache-Control':path?.startsWith('/vendor/')?'public, max-age=86400':'no-cache'});if(req.method==='HEAD'){res.end();return;}const stream=createReadStream(disk);stream.on('error',()=>res.destroy());stream.pipe(res);}catch{res.writeHead(404);res.end();}
+  const f=files.get(path)||sfxFile(path);if(!f){res.writeHead(404);res.end();return;}
+  const disk=fileURLToPath(new URL(f[0],import.meta.url));try{const s=await stat(disk);res.writeHead(200,{'Content-Type':f[1].startsWith('text/')?`${f[1]}; charset=utf-8`:f[1],'Content-Length':s.size,'X-Content-Type-Options':'nosniff','Cache-Control':path?.startsWith('/vendor/')?'public, max-age=86400':path?.startsWith('/audio/')?'public, max-age=3600':'no-cache'});if(req.method==='HEAD'){res.end();return;}const stream=createReadStream(disk);stream.on('error',()=>res.destroy());stream.pipe(res);}catch{res.writeHead(404);res.end();}
  });
  const wss=new WebSocketServer({noServer:true,maxPayload:2048,perMessageDeflate:false});
  server.on('upgrade',(req,socket,head)=>{

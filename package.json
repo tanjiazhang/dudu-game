@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.mjs",
     "lan": "node server.mjs --lan",
-    "test": "node --test game.test.mjs"
+    "test": "node --test game.test.mjs audio.test.mjs"
   },
   "dependencies": {
     "three": "0.180.0",

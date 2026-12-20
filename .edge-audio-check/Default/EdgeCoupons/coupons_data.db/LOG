@@ -1,0 +1,5 @@
+2026/12/20-14:44:55.292 d724 Creating DB D:\work\fpsgame\.edge-audio-check\Default\EdgeCoupons/coupons_data.db since it was missing.
+2026/12/20-14:44:55.308 d724 Reusing MANIFEST D:\work\fpsgame\.edge-audio-check\Default\EdgeCoupons/coupons_data.db/MANIFEST-000001
+2026/12/20-14:44:55.688 6588 Level-0 table #5: started
+2026/12/20-14:44:55.698 6588 Level-0 table #5: 683273 bytes OK
+2026/12/20-14:44:55.702 6588 Delete type=0 #3
